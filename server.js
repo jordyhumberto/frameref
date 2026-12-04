@@ -55,12 +55,12 @@ function sendJson(res, status, data) {
   res.end(body);
 }
 
-async function readJson(req) {
+async function readJson(req, maxBytes = 1e6) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 1e6) throw new HttpError(413, 'Cuerpo demasiado grande');
+    if (size > maxBytes) throw new HttpError(413, 'Cuerpo demasiado grande');
     chunks.push(chunk);
   }
   if (!chunks.length) return {};
@@ -222,12 +222,30 @@ async function handleApi(req, res, seg, url) {
     }
     return sendJson(res, 200, { folder: to, id: clip });
   }
+
+  // /api/folders/:folder/clips/:clip/drawings  → trazos dibujados sobre los frames ({ "<frame>": [trazos] })
+  const drawingsFile = path.join(clipDir, 'drawings.json');
+  if (sub2 === 'drawings') {
+    if (method === 'GET') {
+      const raw = await fsp.readFile(drawingsFile, 'utf8').catch(() => '{}');
+      res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-cache' });
+      return res.end(raw);
+    }
+    if (method === 'PUT') {
+      const data = await readJson(req, 20e6);
+      if (!data || typeof data !== 'object' || Array.isArray(data)) throw new HttpError(400, 'Dibujos no válidos');
+      await fsp.writeFile(drawingsFile, JSON.stringify(data));
+      return sendJson(res, 200, { ok: true });
+    }
+    throw new HttpError(405, 'Método no permitido');
+  }
   if (sub2 !== 'frames') throw new HttpError(404, 'Ruta no encontrada');
 
   // /api/folders/:folder/clips/:clip/frames[/:n]
   const framesDir = path.join(clipDir, 'frames');
   if (frame === undefined && method === 'DELETE') {
     await fsp.rm(framesDir, { recursive: true, force: true });
+    await fsp.rm(drawingsFile, { force: true });
     await fsp.mkdir(framesDir, { recursive: true });
     return sendJson(res, 200, { ok: true });
   }

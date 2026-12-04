@@ -18,7 +18,11 @@ Se usa solo en el equipo del usuario (escucha en 127.0.0.1). No hay cuentas, nub
   fps que se quiera, papel cebolla (frame anterior), marcas de frames clave, espejo.
 - Zoom (hasta 16×) y desplazamiento sobre el frame; se conserva al cambiar de frame. Los frames viven dentro
   de `#layer`, que recibe el `transform`; el % mostrado es el real sobre los píxeles del frame.
-- Descargar: el frame actual (JPG), los marcados (.zip) o todos (.zip).
+- Descargar: el frame actual (JPG), los marcados (.zip) o todos (.zip), o el frame con el dibujo encima.
+- Dibujo sobre el frame: lápiz, línea, elipse, borrador, color y grosor, deshacer (Ctrl+Z), ocultar. Los trazos son
+  vectoriales con coordenadas y grosor normalizados (fracción del ancho/alto del frame) para no depender de la
+  resolución; se guardan en `library/<carpeta>/<id>/drawings.json` vía `GET/PUT .../drawings` y se borran al
+  re-extraer. El `<canvas id="draw">` vive dentro de `#layer`, así que sigue al zoom y al espejo (la x se invierte).
 
 ## Arquitectura
 
@@ -50,6 +54,5 @@ Se usa solo en el equipo del usuario (escucha en 127.0.0.1). No hay cuentas, nub
 
 ## Ideas pendientes
 
-En este orden: dibujar encima del frame (líneas de acción, arcos), notas por frame o por video,
-comparar dos frames/videos lado a lado, hoja de contactos exportable, cuadrícula/guías, importar
+En este orden: notas por frame o por video, comparar dos frames/videos lado a lado, hoja de contactos exportable, cuadrícula/guías, importar
 carpetas de imágenes, buscar videos por nombre, guardar el espejo.

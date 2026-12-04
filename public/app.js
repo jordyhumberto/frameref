@@ -629,11 +629,78 @@ function makeZip(files) {
   return new Blob([...parts, ...central, end], { type: 'application/zip' });
 }
 
+/* ---------- Dibujo sobre frames ---------- */
+
+// Un trazo es { t: 'pen'|'line'|'ellipse', c: color, w: grosor, p: [[x, y], ...] }.
+// Las coordenadas y el grosor son fracciones del ancho/alto del frame, así no dependen de la resolución.
+function drawStrokes(ctx, strokes, W, H, alpha = 1) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (const s of strokes) {
+    const pts = s.p.map(([x, y]) => [x * W, y * H]);
+    ctx.strokeStyle = s.c;
+    ctx.fillStyle = s.c;
+    ctx.lineWidth = Math.max(1, s.w * W);
+    ctx.beginPath();
+    if (s.t === 'pen') {
+      if (pts.length === 1) {
+        ctx.arc(pts[0][0], pts[0][1], ctx.lineWidth / 2, 0, Math.PI * 2);
+        ctx.fill();
+        continue;
+      }
+      ctx.moveTo(...pts[0]);
+      for (let k = 1; k < pts.length - 1; k++) {
+        ctx.quadraticCurveTo(pts[k][0], pts[k][1], (pts[k][0] + pts[k + 1][0]) / 2, (pts[k][1] + pts[k + 1][1]) / 2);
+      }
+      ctx.lineTo(...pts[pts.length - 1]);
+    } else if (s.t === 'line') {
+      ctx.moveTo(...pts[0]);
+      ctx.lineTo(...pts[1]);
+    } else if (s.t === 'ellipse') {
+      const [a, b] = pts;
+      ctx.ellipse((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.abs(b[0] - a[0]) / 2, Math.abs(b[1] - a[1]) / 2, 0, 0, Math.PI * 2);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function distToSegment(px, py, ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  const t = len2 ? clamp(((px - ax) * dx + (py - ay) * dy) / len2, 0, 1) : 0;
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+// ¿El punto (x, y) normalizado toca el trazo? `tol` está en píxeles del frame.
+function strokeHit(s, x, y, W, H, tol) {
+  const px = x * W;
+  const py = y * H;
+  const pts = s.p.map(([a, b]) => [a * W, b * H]);
+  const reach = tol + (s.w * W) / 2;
+  if (s.t === 'ellipse') {
+    const cx = (pts[0][0] + pts[1][0]) / 2;
+    const cy = (pts[0][1] + pts[1][1]) / 2;
+    const rx = Math.abs(pts[1][0] - pts[0][0]) / 2;
+    const ry = Math.abs(pts[1][1] - pts[0][1]) / 2;
+    if (rx < 1 || ry < 1) return Math.hypot(px - cx, py - cy) < reach + Math.max(rx, ry);
+    return Math.abs(Math.hypot((px - cx) / rx, (py - cy) / ry) - 1) * Math.min(rx, ry) < reach;
+  }
+  if (pts.length === 1) return Math.hypot(px - pts[0][0], py - pts[0][1]) < reach;
+  for (let k = 1; k < pts.length; k++) {
+    if (distToSegment(px, py, pts[k - 1][0], pts[k - 1][1], pts[k][0], pts[k][1]) < reach) return true;
+  }
+  return false;
+}
+
 /* ---------- Reproductor frame a frame ---------- */
 
 async function showPlayer(folder, clipId) {
   const base = clipApi(folder, clipId);
-  const clip = await api('GET', base);
+  const [clip, drawings] = await Promise.all([api('GET', base), api('GET', `${base}/drawings`).catch(() => ({}))]);
   const ready = clip.status === 'ready' && clip.frameCount > 0;
   const N = clip.frameCount;
   const ex = clip.extraction || {};
@@ -664,6 +731,7 @@ async function showPlayer(folder, clipId) {
         <div class="layer" id="layer">
           <img id="frame" alt="" draggable="false">
           <img id="onion" alt="" draggable="false" hidden>
+          <canvas id="draw" width="${clip.width}" height="${clip.height}"></canvas>
         </div>
         <span class="zoom-badge" id="zoomBadge" title="Zoom actual (doble clic: ajustar / 100 %)"></span>
         <span class="loading" id="loading"></span>
@@ -700,6 +768,9 @@ async function showPlayer(folder, clipId) {
           <button data-act="mirror" id="mirrorBtn" title="Voltear horizontalmente (M)">Espejo</button>
         </div>
         <div class="group">
+          <button data-act="draw" id="drawBtn" title="Dibujar sobre el frame (P)">✏ Dibujar</button>
+        </div>
+        <div class="group">
           <button data-act="zoomOut" title="Alejar (-)">−</button>
           <button data-act="zoomFit" title="Ajustar a la pantalla (0)">Ajustar</button>
           <button data-act="zoom100" title="Tamaño real, 1 píxel = 1 píxel (1)">100 %</button>
@@ -711,10 +782,32 @@ async function showPlayer(folder, clipId) {
           <button data-act="downloadAll" id="dlAll" title="Descargar todos los frames en un .zip">⬇ Todos (.zip)</button>
         </div>
       </div>
+      <div class="drawbar" id="drawBar" hidden>
+        <div class="group" id="tools">
+          <button data-tool="pen" class="on" title="Lápiz libre">Lápiz</button>
+          <button data-tool="line" title="Línea recta">Línea</button>
+          <button data-tool="ellipse" title="Elipse / círculo (arrastra una esquina a la otra)">Elipse</button>
+          <button data-tool="eraser" title="Borrador: toca un trazo para quitarlo">Borrador</button>
+        </div>
+        <div class="group" id="swatches">
+          ${['#ff3b30', '#ffcc00', '#34c759', '#0a84ff', '#ffffff', '#000000'].map((c) => `<button class="swatch" data-color="${c}" style="background:${c}" title="${c}"></button>`).join('')}
+          <input type="color" id="penColor" value="#ff3b30" title="Otro color">
+        </div>
+        <div class="group">
+          <label class="muted">Grosor <input type="range" id="penWidth" min="1" max="30" value="6"></label>
+        </div>
+        <div class="group">
+          <button data-draw="undo" title="Deshacer (Ctrl+Z)">↶ Deshacer</button>
+          <button data-draw="clear" class="danger" title="Borrar todos los dibujos de este frame">Borrar frame</button>
+          <button data-draw="toggle" id="showDrawings" class="on" title="Mostrar / ocultar los dibujos (H)">Ver dibujos</button>
+          <button data-draw="export" title="Descargar este frame con los dibujos encima">⬇ Frame con dibujo</button>
+        </div>
+      </div>
       <p class="hint">
         <kbd>←</kbd><kbd>→</kbd> frame a frame · <kbd>Shift</kbd>+<kbd>←</kbd><kbd>→</kbd> 10 frames ·
         <kbd>Espacio</kbd> reproducir · <kbd>O</kbd> papel cebolla · <kbd>K</kbd> marcar · <kbd>[</kbd><kbd>]</kbd> saltar marcas · <kbd>M</kbd> espejo · <kbd>D</kbd> descargar frame<br>
-        Rueda del mouse: zoom · arrastrar: mover · doble clic: ajustar / 100 % · <kbd>+</kbd><kbd>-</kbd> zoom · <kbd>0</kbd> ajustar · <kbd>1</kbd> 100 %
+        Rueda del mouse: zoom · arrastrar: mover · doble clic: ajustar / 100 % · <kbd>+</kbd><kbd>-</kbd> zoom · <kbd>0</kbd> ajustar · <kbd>1</kbd> 100 %<br>
+        Dibujo: <kbd>P</kbd> activar · <kbd>H</kbd> ocultar · <kbd>Ctrl</kbd>+<kbd>Z</kbd> deshacer · clic central o rueda para mover/zoom mientras dibujas
       </p>` : `
       <div class="empty"><p>Pulsa <b>Extraer frames</b> para elegir fps, resolución y calidad.</p></div>`}
     </div>`;
@@ -763,6 +856,9 @@ async function showPlayer(folder, clipId) {
   const playBtn = $('#playBtn');
   const stage = $('#stage');
   const layer = $('#layer');
+  const canvas = $('#draw');
+  const ctx = canvas.getContext('2d');
+  let drawMode = false;
 
   // Zoom y desplazamiento: la capa que contiene los frames se escala y se mueve.
   // `zoom` es relativo al ajuste a pantalla (1 = ajustado); el % mostrado es el real sobre los píxeles del frame.
@@ -783,6 +879,7 @@ async function showPlayer(folder, clipId) {
     layer.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
     stage.classList.toggle('zoomed', zoom > 1);
     $('#zoomBadge').textContent = `${Math.round(fitScale() * zoom * 100)} %`;
+    layoutCanvas();
   }
 
   // Acerca/aleja manteniendo fijo el punto (cx, cy) del stage.
@@ -804,12 +901,16 @@ async function showPlayer(folder, clipId) {
     zoomTo(zoom * Math.exp(-e.deltaY * 0.0015), ...pointInStage(e));
   }, { passive: false });
   stage.addEventListener('dblclick', (e) => {
+    if (drawMode) return;
     zoomTo(zoom > 1.001 ? 1 : actualSizeZoom(), ...pointInStage(e));
   });
 
   let drag = null;
   stage.addEventListener('pointerdown', (e) => {
-    if (zoom <= 1 || e.button !== 0) return;
+    // Mientras se dibuja, el botón izquierdo es del lápiz: se mueve la imagen con el clic central.
+    const panButton = drawMode ? 1 : 0;
+    if (zoom <= 1 || e.button !== panButton) return;
+    if (panButton === 1) e.preventDefault();
     drag = { x: e.clientX, y: e.clientY, px: panX, py: panY };
     stage.setPointerCapture(e.pointerId);
     stage.classList.add('panning');
@@ -827,6 +928,179 @@ async function showPlayer(folder, clipId) {
   stage.addEventListener('pointerup', endDrag);
   stage.addEventListener('pointercancel', endDrag);
   window.addEventListener('resize', applyView);
+
+  // Dibujo: un canvas del tamaño del frame, colocado exactamente sobre la imagen (dentro de la capa de zoom).
+  let tool = 'pen';
+  let color = '#ff3b30';
+  let showDrawings = true;
+  let current = null; // trazo en curso
+  let erasing = false;
+  let erasedSnapshot = false;
+  let saveTimer = 0;
+  const history = []; // instantáneas para deshacer: { frame, before }
+
+  function layoutCanvas() {
+    const w = stage.clientWidth;
+    const h = stage.clientHeight;
+    const f = fitScale();
+    const cw = clip.width * f;
+    const ch = clip.height * f;
+    Object.assign(canvas.style, { left: `${(w - cw) / 2}px`, top: `${(h - ch) / 2}px`, width: `${cw}px`, height: `${ch}px` });
+  }
+  function redrawCanvas() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (!showDrawings) return;
+    if (onion && i > 0 && drawings[i - 1]) drawStrokes(ctx, drawings[i - 1], canvas.width, canvas.height, 0.3);
+    drawStrokes(ctx, [...(drawings[i] || []), ...(current ? [current] : [])], canvas.width, canvas.height);
+  }
+
+  function saveNow() {
+    clearTimeout(saveTimer);
+    saveTimer = 0;
+    for (const k of Object.keys(drawings)) if (!drawings[k].length) delete drawings[k];
+    return fetch(`${base}/drawings`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(drawings) })
+      .catch(() => {});
+  }
+  function saveSoon() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveNow, 500);
+  }
+  function snapshot(frame) {
+    history.push({ frame, before: JSON.parse(JSON.stringify(drawings[frame] || [])) });
+    if (history.length > 100) history.shift();
+  }
+  function undo() {
+    const h = history.pop();
+    if (!h) return;
+    drawings[h.frame] = h.before;
+    pause();
+    show(h.frame);
+    saveSoon();
+  }
+
+  const toNorm = (e) => {
+    const r = canvas.getBoundingClientRect();
+    let x = clamp((e.clientX - r.left) / r.width, 0, 1);
+    if (stage.classList.contains('mirror')) x = 1 - x; // el canvas se voltea junto con la imagen
+    return [x, clamp((e.clientY - r.top) / r.height, 0, 1)];
+  };
+
+  function eraseAt(pt) {
+    const list = drawings[i];
+    if (!list?.length) return;
+    const tol = 10 / (fitScale() * zoom); // ~10 px de pantalla, expresados en píxeles del frame
+    const k = list.findLastIndex((s) => strokeHit(s, pt[0], pt[1], canvas.width, canvas.height, tol));
+    if (k < 0) return;
+    if (!erasedSnapshot) {
+      snapshot(i);
+      erasedSnapshot = true;
+    }
+    list.splice(k, 1);
+    redrawCanvas();
+    saveSoon();
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    if (!drawMode || e.button !== 0) return;
+    e.preventDefault();
+    pause();
+    canvas.setPointerCapture(e.pointerId);
+    const pt = toNorm(e);
+    if (tool === 'eraser') {
+      erasing = true;
+      erasedSnapshot = false;
+      return eraseAt(pt);
+    }
+    current = { t: tool, c: color, w: +$('#penWidth').value / 1000, p: tool === 'pen' ? [pt] : [pt, pt] };
+    redrawCanvas();
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (erasing) return eraseAt(toNorm(e));
+    if (!current) return;
+    const pt = toNorm(e);
+    if (current.t === 'pen') {
+      const last = current.p[current.p.length - 1];
+      if (Math.hypot((pt[0] - last[0]) * canvas.width, (pt[1] - last[1]) * canvas.height) >= 1.5) current.p.push(pt);
+    } else {
+      current.p[1] = pt;
+    }
+    redrawCanvas();
+  });
+  const finishStroke = () => {
+    erasing = false;
+    if (!current) return;
+    const stroke = current;
+    current = null;
+    const empty = stroke.t !== 'pen' && stroke.p[0][0] === stroke.p[1][0] && stroke.p[0][1] === stroke.p[1][1];
+    if (!empty) {
+      snapshot(i);
+      (drawings[i] ||= []).push(stroke);
+      saveSoon();
+    }
+    redrawCanvas();
+  };
+  canvas.addEventListener('pointerup', finishStroke);
+  canvas.addEventListener('pointercancel', finishStroke);
+
+  function setDrawMode(on) {
+    drawMode = on;
+    $('#drawBar').hidden = !on;
+    $('#drawBtn').classList.toggle('on', on);
+    stage.classList.toggle('drawing', on);
+    if (on) {
+      pause();
+      if (!showDrawings) toggleDrawings();
+    }
+    applyView(); // la barra cambia la altura del stage
+  }
+  function toggleDrawings() {
+    showDrawings = !showDrawings;
+    $('#showDrawings').classList.toggle('on', showDrawings);
+    redrawCanvas();
+  }
+  function setColor(c) {
+    color = c;
+    $('#penColor').value = c;
+    $('#swatches').querySelectorAll('[data-color]').forEach((b) => b.classList.toggle('on', b.dataset.color === c));
+  }
+  async function exportWithDrawing() {
+    const bitmap = await createImageBitmap(await fetch(frameUrl(folder, clip, i)).then((r) => r.blob()));
+    const out = document.createElement('canvas');
+    out.width = bitmap.width;
+    out.height = bitmap.height;
+    const octx = out.getContext('2d');
+    octx.drawImage(bitmap, 0, 0);
+    drawStrokes(octx, drawings[i] || [], out.width, out.height);
+    const blob = await new Promise((r) => out.toBlob(r, 'image/jpeg', 0.92));
+    downloadBlob(blob, `${fileBase}_frame_${pad(i + 1)}_dibujo.jpg`);
+  }
+
+  $('#tools').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-tool]');
+    if (!btn) return;
+    tool = btn.dataset.tool;
+    $('#tools').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b === btn));
+  });
+  $('#swatches').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-color]');
+    if (btn) setColor(btn.dataset.color);
+  });
+  $('#penColor').addEventListener('input', (e) => setColor(e.target.value));
+  $('#drawBar').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-draw]');
+    if (!btn) return;
+    const cmd = btn.dataset.draw;
+    if (cmd === 'undo') undo();
+    else if (cmd === 'toggle') toggleDrawings();
+    else if (cmd === 'export') exportWithDrawing();
+    else if (cmd === 'clear' && drawings[i]?.length) {
+      snapshot(i);
+      drawings[i] = [];
+      redrawCanvas();
+      saveSoon();
+    }
+  });
+  setColor(color);
   const marks = new Set(clip.marks || []);
   let i = 0;
   let playing = false;
@@ -866,6 +1140,7 @@ async function showPlayer(folder, clipId) {
     scrub.value = i;
     if (document.activeElement !== counter) counter.value = i + 1;
     $('#markBtn').classList.toggle('on', marks.has(i));
+    redrawCanvas();
   }
 
   function renderMarks() {
@@ -940,6 +1215,8 @@ async function showPlayer(folder, clipId) {
       const m = sortedMarks().find((x) => x > i);
       if (m !== undefined) step(m - i);
     },
+    draw: () => setDrawMode(!drawMode),
+    toggleDrawings,
     zoomIn: () => zoomTo(zoom * 1.5, ...stageCenter()),
     zoomOut: () => zoomTo(zoom / 1.5, ...stageCenter()),
     zoomFit: () => zoomTo(1, ...stageCenter()),
@@ -1002,8 +1279,13 @@ async function showPlayer(folder, clipId) {
   onionImg.style.opacity = 0.35;
 
   const onKey = (e) => {
-    if (e.target.matches('input:not([type=range]), select, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
+    const typing = e.target.matches('input:not([type=range]), select, textarea');
     if ($('#extractDialog').open) return;
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !typing && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      return undo();
+    }
+    if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
     const map = {
       ArrowLeft: () => step(e.shiftKey ? -10 : -1),
       ArrowRight: () => step(e.shiftKey ? 10 : 1),
@@ -1016,6 +1298,8 @@ async function showPlayer(folder, clipId) {
       ']': actions.nextMark,
       m: actions.mirror,
       d: actions.download,
+      p: actions.draw,
+      h: actions.toggleDrawings,
       '+': actions.zoomIn,
       '=': actions.zoomIn,
       '-': actions.zoomOut,
@@ -1034,6 +1318,7 @@ async function showPlayer(folder, clipId) {
     pause();
     window.removeEventListener('keydown', onKey);
     window.removeEventListener('resize', applyView);
+    if (saveTimer) saveNow();
   };
 
   renderMarks();

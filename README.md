@@ -43,6 +43,12 @@ Atajos del reproductor:
 | + / - | Acercar / alejar |
 | 0 / 1 | Ajustar a la pantalla / tamaño real (100 %) |
 
+**Dibujar sobre el frame** (botón *✏ Dibujar* o tecla `P`): lápiz, línea, elipse y borrador, con
+colores y grosor a elegir. Los dibujos se guardan por frame (en `drawings.json`), se pueden ocultar con `H`,
+deshacer con `Ctrl+Z` y descargar junto al frame con *⬇ Frame con dibujo*. Con el papel cebolla activo se ve
+tenue el dibujo del frame anterior. Mientras dibujas, la rueda sigue haciendo zoom y el clic central mueve la imagen.
+Si re-extraes los frames de un video, sus dibujos se borran (los números de frame cambian).
+
 El zoom se mantiene al cambiar de frame, para comparar la misma zona (una mano, un pie) de un frame a otro.
 
 Descargas: **⬇ Descargar frame** baja el frame que estás viendo; **⬇ Marcados (.zip)** baja
