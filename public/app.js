@@ -1,0 +1,961 @@
+const $ = (sel, el = document) => el.querySelector(sel);
+const enc = encodeURIComponent;
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const pad = (n) => String(n).padStart(5, '0');
+const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+const fmtTime = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, '0')}`;
+
+const main = $('#main');
+let folders = [];
+let cleanup = null;
+
+const ICON = {
+  first: '<path d="M11 5v14L3 12zM21 5v14l-8-7z"/>',
+  prev: '<path d="M6 5h2v14H6zM18 5v14L9 12z"/>',
+  play: '<path d="M7 4v16l13-8z"/>',
+  pause: '<path d="M6 4h4v16H6zM14 4h4v16h-4z"/>',
+  next: '<path d="M16 5h2v14h-2zM6 5v14l9-7z"/>',
+  last: '<path d="M3 5v14l8-7zM13 5v14l8-7z"/>',
+};
+const icon = (name) => `<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">${ICON[name]}</svg>`;
+
+async function api(method, url, body) {
+  const opts = { method, headers: {} };
+  if (body !== undefined) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch(url, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+const clipApi = (folder, id) => `/api/folders/${enc(folder)}/clips/${enc(id)}`;
+const frameUrl = (folder, clip, i) => `/library/${enc(folder)}/${enc(clip.id)}/frames/${pad(i + 1)}.jpg?v=${clip.extractedAt || 0}`;
+const videoUrl = (folder, clip) => `/library/${enc(folder)}/${enc(clip.id)}/${enc(clip.videoFile)}?v=${clip.createdAt}`;
+
+function route() {
+  try {
+    const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
+    if (parts[0] === 'f' && parts[1]) return { folder: parts[1], clip: parts[2] || null };
+  } catch {}
+  return {};
+}
+
+/* ---------- Barra lateral ---------- */
+
+async function loadFolders() {
+  folders = await api('GET', '/api/folders');
+  renderSidebar();
+}
+
+function renderSidebar() {
+  const current = route().folder;
+  $('#folderList').innerHTML = folders.length
+    ? folders.map((f) => `
+        <a href="#/f/${enc(f.name)}" data-folder="${esc(f.name)}" class="${f.name === current ? 'active' : ''}">
+          <span>${esc(f.name)}</span><small>${f.clips}</small>
+        </a>`).join('')
+    : '<p class="muted small">Aún no hay carpetas.</p>';
+}
+
+// Arrastrar un video (tarjeta) sobre una carpeta de la barra lateral lo mueve allí.
+const CLIP_MIME = 'application/x-frameref-clip';
+const folderList = $('#folderList');
+folderList.addEventListener('dragover', (e) => {
+  const link = e.target.closest('a[data-folder]');
+  if (!link || !e.dataTransfer.types.includes(CLIP_MIME)) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'move';
+  link.classList.add('drop-target');
+});
+folderList.addEventListener('dragleave', (e) => {
+  const link = e.target.closest('a[data-folder]');
+  if (link && !link.contains(e.relatedTarget)) link.classList.remove('drop-target');
+});
+folderList.addEventListener('drop', async (e) => {
+  const link = e.target.closest('a[data-folder]');
+  if (!link || !e.dataTransfer.types.includes(CLIP_MIME)) return;
+  e.preventDefault();
+  link.classList.remove('drop-target');
+  const { folder, id } = JSON.parse(e.dataTransfer.getData(CLIP_MIME));
+  if (folder !== link.dataset.folder) await moveClip(folder, id, link.dataset.folder);
+});
+
+async function moveClip(folder, id, to) {
+  try {
+    await api('POST', `${clipApi(folder, id)}/move`, { to });
+  } catch (err) {
+    return alert(err.message);
+  }
+  await loadFolders();
+  router();
+}
+
+$('#newFolderForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const input = $('#newFolderName');
+  if (!input.value.trim()) return input.focus();
+  try {
+    const { name } = await api('POST', '/api/folders', { name: input.value });
+    input.value = '';
+    await loadFolders();
+    location.hash = `#/f/${enc(name)}`;
+  } catch (err) {
+    alert(err.message);
+  }
+});
+
+/* ---------- Router ---------- */
+
+async function router() {
+  if (cleanup) {
+    cleanup();
+    cleanup = null;
+  }
+  const r = route();
+  renderSidebar();
+  try {
+    if (r.folder && r.clip) await showPlayer(r.folder, r.clip);
+    else if (r.folder) await showFolder(r.folder);
+    else if (folders.length) location.replace(`#/f/${enc(folders[0].name)}`);
+    else showWelcome();
+  } catch (err) {
+    main.innerHTML = `<div class="empty"><h2>No se pudo abrir</h2><p>${esc(err.message)}</p><a class="button" href="#/">Volver</a></div>`;
+  }
+}
+
+function showWelcome() {
+  main.innerHTML = `
+    <div class="empty">
+      <h2>Tu biblioteca de referencias</h2>
+      <p>Crea una carpeta en la barra lateral (por ejemplo <b>Caminatas</b>, <b>Saltos</b>, <b>Acting</b>) y sube videos para estudiarlos frame a frame.</p>
+    </div>`;
+  $('#newFolderName').focus();
+}
+
+/* ---------- Vista de carpeta ---------- */
+
+const SORTS = {
+  custom: 'Mi orden',
+  recent: 'Más recientes',
+  oldest: 'Más antiguos',
+  name: 'Nombre (A-Z)',
+};
+
+function getSort(folder) {
+  try {
+    return localStorage.getItem(`sort:${folder}`) || 'recent';
+  } catch {
+    return 'recent';
+  }
+}
+function setSort(folder, mode) {
+  try {
+    localStorage.setItem(`sort:${folder}`, mode);
+  } catch {}
+}
+
+function sortClips(clips, mode) {
+  const list = [...clips];
+  if (mode === 'name') list.sort((a, b) => a.title.localeCompare(b.title, 'es', { numeric: true, sensitivity: 'base' }));
+  else if (mode === 'oldest') list.sort((a, b) => a.createdAt - b.createdAt);
+  else if (mode === 'custom') list.sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || b.createdAt - a.createdAt);
+  else list.sort((a, b) => b.createdAt - a.createdAt);
+  return list;
+}
+
+async function showFolder(folder) {
+  const clips = await api('GET', `/api/folders/${enc(folder)}/clips`);
+  let sort = getSort(folder);
+  main.innerHTML = `
+    <header class="topbar">
+      <div><h1>${esc(folder)}</h1><small class="muted">${clips.length} video${clips.length === 1 ? '' : 's'}</small></div>
+      <div class="actions">
+        <label class="sort muted">Ordenar
+          <select id="sortSel">${Object.entries(SORTS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select>
+        </label>
+        <button id="renameFolder" class="ghost">Renombrar</button>
+        <button id="deleteFolder" class="ghost danger">Eliminar carpeta</button>
+        <label class="button primary">Subir video<input type="file" id="fileInput" accept="video/*" hidden></label>
+      </div>
+    </header>
+    <section class="grid" id="grid"></section>
+    ${clips.length ? '<p class="hint">Arrastra los videos para ordenarlos a tu gusto, o suéltalos sobre otra carpeta de la izquierda para moverlos.</p>' : ''}`;
+
+  const grid = $('#grid');
+  const sortSel = $('#sortSel');
+  sortSel.value = sort;
+  const renderGrid = () => {
+    grid.innerHTML = clips.length
+      ? sortClips(clips, sort).map((c) => clipCard(folder, c)).join('')
+      : '<div class="empty drop">Arrastra un video aquí o usa <b>Subir video</b>.</div>';
+  };
+  renderGrid();
+  sortSel.addEventListener('change', () => {
+    sort = sortSel.value;
+    setSort(folder, sort);
+    renderGrid();
+  });
+
+  // Reordenar arrastrando tarjetas.
+  let dragId = null;
+  let dragCard = null;
+  let moved = false;
+  grid.addEventListener('dragstart', (e) => {
+    const card = e.target.closest('.card');
+    if (!card) return;
+    dragId = card.dataset.id;
+    dragCard = card;
+    moved = false;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData(CLIP_MIME, JSON.stringify({ folder, id: dragId }));
+    requestAnimationFrame(() => dragCard === card && card.classList.add('dragged'));
+  });
+  grid.addEventListener('dragover', (e) => {
+    if (!dragId) return;
+    e.preventDefault();
+    const card = e.target.closest('.card');
+    if (!card || card === dragCard) return;
+    const r = card.getBoundingClientRect();
+    const after = e.clientX > r.left + r.width / 2;
+    if (after ? card.nextElementSibling !== dragCard : card.previousElementSibling !== dragCard) {
+      card[after ? 'after' : 'before'](dragCard);
+      moved = true;
+    }
+  });
+  grid.addEventListener('drop', (e) => {
+    if (dragId) e.preventDefault();
+  });
+  grid.addEventListener('dragend', async () => {
+    const card = dragCard;
+    const wasMoved = moved;
+    card?.classList.remove('dragged');
+    dragId = null;
+    dragCard = null;
+    moved = false;
+    if (!wasMoved || !card?.isConnected) return;
+    const ids = [...grid.querySelectorAll('.card')].map((c) => c.dataset.id);
+    ids.forEach((id, index) => (clips.find((c) => c.id === id).order = index));
+    sort = 'custom';
+    sortSel.value = sort;
+    setSort(folder, sort);
+    await api('PUT', `/api/folders/${enc(folder)}/order`, { ids }).catch((err) => alert(err.message));
+  });
+
+  $('#fileInput').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (file) startNewClip(folder, file);
+  });
+  $('#renameFolder').addEventListener('click', async () => {
+    const name = prompt('Nuevo nombre de la carpeta:', folder);
+    if (!name || name === folder) return;
+    try {
+      const res = await api('PATCH', `/api/folders/${enc(folder)}`, { name });
+      setSort(res.name, sort);
+      await loadFolders();
+      location.hash = `#/f/${enc(res.name)}`;
+    } catch (err) {
+      alert(err.message);
+    }
+  });
+  $('#deleteFolder').addEventListener('click', async () => {
+    if (!confirm(`¿Eliminar la carpeta "${folder}" con todos sus videos y frames? No se puede deshacer.`)) return;
+    await api('DELETE', `/api/folders/${enc(folder)}`);
+    await loadFolders();
+    location.hash = '#/';
+  });
+
+  // Soltar archivos de video desde el explorador para subirlos.
+  const hasFiles = (e) => e.dataTransfer.types.includes('Files');
+  const onDragOver = (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    main.classList.add('dragging');
+  };
+  const onDragLeave = (e) => {
+    if (e.target === main || !main.contains(e.relatedTarget)) main.classList.remove('dragging');
+  };
+  const onDrop = (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    main.classList.remove('dragging');
+    const file = [...e.dataTransfer.files].find((f) => f.type.startsWith('video/')) || e.dataTransfer.files[0];
+    if (file) startNewClip(folder, file);
+  };
+  main.addEventListener('dragover', onDragOver);
+  main.addEventListener('dragleave', onDragLeave);
+  main.addEventListener('drop', onDrop);
+  cleanup = () => {
+    main.removeEventListener('dragover', onDragOver);
+    main.removeEventListener('dragleave', onDragLeave);
+    main.removeEventListener('drop', onDrop);
+    main.classList.remove('dragging');
+  };
+}
+
+function clipCard(folder, c) {
+  const ready = c.status === 'ready' && c.frameCount > 0;
+  return `
+    <a class="card" href="#/f/${enc(folder)}/${enc(c.id)}" data-id="${esc(c.id)}" draggable="true">
+      <div class="thumb">${ready ? `<img loading="lazy" draggable="false" src="${frameUrl(folder, c, 0)}" alt="">` : '<span>Sin frames</span>'}</div>
+      <div class="card-body">
+        <strong>${esc(c.title)}</strong>
+        <small>${ready ? `${c.frameCount} frames · ${c.extraction.fps} fps · ${c.width}×${c.height}` : 'Pendiente de extraer'}</small>
+      </div>
+    </a>`;
+}
+
+/* ---------- Subida y extracción ---------- */
+
+function uploadVideo(folder, file, onProgress, signal) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `/api/folders/${enc(folder)}/clips?name=${enc(file.name)}`);
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    xhr.onload = () => {
+      let data = {};
+      try {
+        data = JSON.parse(xhr.responseText);
+      } catch {}
+      if (xhr.status < 300) resolve(data);
+      else reject(new Error(data.error || 'Error al subir el video'));
+    };
+    xhr.onerror = () => reject(new Error('Error de red al subir el video'));
+    xhr.onabort = () => reject(new DOMException('Cancelado', 'AbortError'));
+    signal.addEventListener('abort', () => xhr.abort());
+    xhr.send(file);
+  });
+}
+
+function waitEvent(el, name) {
+  return new Promise((resolve, reject) => {
+    const ok = () => {
+      el.removeEventListener('error', fail);
+      resolve();
+    };
+    const fail = () => {
+      el.removeEventListener(name, ok);
+      reject(new Error('El navegador no puede leer este video. Prueba con MP4 (H.264) o WebM.'));
+    };
+    el.addEventListener(name, ok, { once: true });
+    el.addEventListener('error', fail, { once: true });
+  });
+}
+
+// Algunos WebM (p. ej. grabaciones del navegador) no declaran duración: se fuerza a calcularla.
+async function ensureDuration(video) {
+  if (Number.isFinite(video.duration)) return video.duration;
+  video.currentTime = 1e7;
+  await waitEvent(video, 'seeked');
+  const d = video.duration;
+  video.currentTime = 0;
+  await waitEvent(video, 'seeked');
+  return d;
+}
+
+function seek(video, t) {
+  const p = waitEvent(video, 'seeked');
+  video.currentTime = t;
+  return p;
+}
+
+async function extractFrames(src, s, onFrame, onProgress, signal) {
+  const video = document.createElement('video');
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = 'auto';
+  video.src = src;
+  try {
+    await waitEvent(video, 'loadeddata');
+    const duration = await ensureDuration(video);
+    const start = clamp(s.start, 0, duration);
+    const end = s.end > start ? Math.min(s.end, duration) : duration;
+    const total = Math.max(1, Math.floor((end - start) * s.fps + 1e-6));
+    const width = Math.max(2, Math.round(video.videoWidth * s.scale));
+    const height = Math.max(2, Math.round(video.videoHeight * s.scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+
+    const pending = new Set();
+    for (let i = 0; i < total; i++) {
+      if (signal.aborted) throw new DOMException('Cancelado', 'AbortError');
+      await seek(video, Math.min(start + i / s.fps + 0.0005, duration - 0.001));
+      ctx.drawImage(video, 0, 0, width, height);
+      const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', s.quality));
+      const p = onFrame(i, blob).finally(() => pending.delete(p));
+      pending.add(p);
+      if (pending.size >= 6) await Promise.race(pending);
+      onProgress((i + 1) / total, i + 1, total);
+    }
+    await Promise.all(pending);
+    return { total, width, height, duration, videoWidth: video.videoWidth, videoHeight: video.videoHeight };
+  } finally {
+    video.removeAttribute('src');
+    video.load();
+  }
+}
+
+async function extractInto(folder, clip, src, s, ui) {
+  const base = clipApi(folder, clip.id);
+  await api('DELETE', `${base}/frames`);
+  await api('PATCH', base, { title: s.title, status: 'pending', frameCount: 0 });
+  const putFrame = async (i, blob) => {
+    const res = await fetch(`${base}/frames/${i + 1}`, { method: 'PUT', body: blob, signal: ui.signal });
+    if (!res.ok) throw new Error(`No se pudo guardar el frame ${i + 1}`);
+  };
+  const info = await extractFrames(src, s, putFrame, (p, n, t) => ui.status(`Extrayendo frame ${n} de ${t}…`, p), ui.signal);
+  return api('PATCH', base, {
+    status: 'ready',
+    frameCount: info.total,
+    width: info.width,
+    height: info.height,
+    duration: info.duration,
+    videoWidth: info.videoWidth,
+    videoHeight: info.videoHeight,
+    extraction: { fps: s.fps, quality: s.quality, scale: s.scale, start: s.start, end: s.end },
+    playFps: s.fps,
+    extractedAt: Date.now(),
+    marks: [],
+  });
+}
+
+function startNewClip(folder, file) {
+  const src = URL.createObjectURL(file);
+  openExtractDialog({
+    heading: 'Nuevo video',
+    src,
+    title: file.name.replace(/\.[^.]+$/, ''),
+    async run(s, ui) {
+      ui.status('Subiendo video…', 0);
+      const clip = await uploadVideo(folder, file, (p) => ui.status(`Subiendo video… ${Math.round(p * 100)}%`, p), ui.signal);
+      return extractInto(folder, clip, src, s, ui);
+    },
+    onDone: async (clip) => {
+      await loadFolders();
+      location.hash = `#/f/${enc(folder)}/${enc(clip.id)}`;
+    },
+    onClose: () => URL.revokeObjectURL(src),
+  });
+}
+
+function openExtractDialog({ heading, src, title, settings = {}, run, onDone, onClose }) {
+  const dlg = $('#extractDialog');
+  const form = $('#extractForm');
+  const F = form.elements;
+  const preview = $('#exPreview');
+  const progress = $('#exProgress');
+  let controller = null;
+  let duration = 0;
+
+  $('#exHeading').textContent = heading;
+  F.clipTitle.value = title;
+  F.fps.value = settings.fps ?? 24;
+  F.scale.value = String(settings.scale ?? 1);
+  F.quality.value = Math.round((settings.quality ?? 0.85) * 100);
+  F.start.value = settings.start ?? 0;
+  F.end.value = settings.end || '';
+  progress.hidden = true;
+  $('#exInfo').textContent = 'Cargando video…';
+
+  const read = () => ({
+    title: F.clipTitle.value.trim(),
+    fps: clamp(Math.round(+F.fps.value) || 24, 1, 120),
+    scale: +F.scale.value,
+    quality: +F.quality.value / 100,
+    start: Math.max(0, +F.start.value || 0),
+    end: +F.end.value || 0,
+  });
+  const update = () => {
+    $('#qVal').textContent = F.quality.value;
+    if (!duration) return;
+    const s = read();
+    const end = s.end > s.start ? Math.min(s.end, duration) : duration;
+    const frames = Math.max(1, Math.floor((end - s.start) * s.fps + 1e-6));
+    const w = Math.round(preview.videoWidth * s.scale);
+    const h = Math.round(preview.videoHeight * s.scale);
+    $('#exEstimate').innerHTML = `≈ <b>${frames}</b> frames de <b>${w}×${h}</b> (${fmtTime(end - s.start)} de video)` +
+      (frames > 3000 ? '<br><span class="warn">Son muchos frames: considera recortar o bajar los fps.</span>' : '');
+  };
+
+  preview.onloadedmetadata = async () => {
+    try {
+      duration = await ensureDuration(preview);
+    } catch {
+      return;
+    }
+    $('#exInfo').textContent = `Original: ${preview.videoWidth}×${preview.videoHeight} · ${fmtTime(duration)}`;
+    if (!F.end.value || +F.end.value > duration) F.end.value = duration.toFixed(2);
+    update();
+  };
+  preview.onerror = () => {
+    $('#exInfo').innerHTML = '<span class="warn">El navegador no puede reproducir este formato. Conviértelo a MP4 (H.264) o WebM.</span>';
+  };
+  preview.src = src;
+
+  form.oninput = update;
+  form.querySelectorAll('[data-set]').forEach((btn) => {
+    btn.onclick = () => {
+      F[btn.dataset.set].value = preview.currentTime.toFixed(2);
+      update();
+    };
+  });
+
+  const status = (text, fraction) => {
+    progress.hidden = false;
+    progress.querySelector('span').textContent = text;
+    if (fraction !== undefined) progress.querySelector('i').style.width = `${Math.round(fraction * 100)}%`;
+  };
+  const setBusy = (busy) => {
+    for (const el of form.querySelectorAll('input, select, [data-set]')) el.disabled = busy;
+    $('#exGo').disabled = busy;
+    $('#exCancel').textContent = busy ? 'Detener' : 'Cancelar';
+  };
+  const close = () => {
+    preview.pause();
+    preview.removeAttribute('src');
+    preview.load();
+    dlg.close();
+    onClose?.();
+  };
+
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (controller) return;
+    const s = read();
+    if (s.end && s.end <= s.start) return alert('El fin debe ser mayor que el inicio.');
+    preview.pause();
+    controller = new AbortController();
+    setBusy(true);
+    try {
+      const result = await run(s, { signal: controller.signal, status });
+      controller = null;
+      close();
+      onDone?.(result);
+    } catch (err) {
+      if (err.name === 'AbortError') {
+        controller = null;
+        close();
+        await loadFolders();
+        router();
+        return;
+      }
+      status(`Error: ${err.message}`);
+    } finally {
+      controller = null;
+      setBusy(false);
+    }
+  };
+  $('#exCancel').onclick = () => (controller ? controller.abort() : close());
+  dlg.oncancel = (e) => {
+    e.preventDefault();
+    if (!controller) close();
+  };
+
+  setBusy(false);
+  dlg.showModal();
+}
+
+/* ---------- Descargas ---------- */
+
+const safeFileName = (s) => String(s).replace(/[<>:"/\\|?*\x00-\x1f]/g, '').trim() || 'frames';
+
+function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const CRC_TABLE = Array.from({ length: 256 }, (_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
+function crc32(bytes) {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+// ZIP sin compresión (los JPG ya vienen comprimidos).
+function makeZip(files) {
+  const encoder = new TextEncoder();
+  const parts = [];
+  const central = [];
+  let offset = 0;
+  for (const { name, data } of files) {
+    const nameBytes = encoder.encode(name);
+    const crc = crc32(data);
+    const local = new DataView(new ArrayBuffer(30));
+    local.setUint32(0, 0x04034b50, true);
+    local.setUint16(4, 20, true);
+    local.setUint16(6, 0x0800, true); // nombres en UTF-8
+    local.setUint32(14, crc, true);
+    local.setUint32(18, data.length, true);
+    local.setUint32(22, data.length, true);
+    local.setUint16(26, nameBytes.length, true);
+    parts.push(local, nameBytes, data);
+
+    const entry = new DataView(new ArrayBuffer(46));
+    entry.setUint32(0, 0x02014b50, true);
+    entry.setUint16(4, 20, true);
+    entry.setUint16(6, 20, true);
+    entry.setUint16(8, 0x0800, true);
+    entry.setUint32(16, crc, true);
+    entry.setUint32(20, data.length, true);
+    entry.setUint32(24, data.length, true);
+    entry.setUint16(28, nameBytes.length, true);
+    entry.setUint32(42, offset, true);
+    central.push(entry, nameBytes);
+    offset += 30 + nameBytes.length + data.length;
+  }
+  const centralSize = central.reduce((n, p) => n + p.byteLength, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true);
+  end.setUint16(8, files.length, true);
+  end.setUint16(10, files.length, true);
+  end.setUint32(12, centralSize, true);
+  end.setUint32(16, offset, true);
+  return new Blob([...parts, ...central, end], { type: 'application/zip' });
+}
+
+/* ---------- Reproductor frame a frame ---------- */
+
+async function showPlayer(folder, clipId) {
+  const base = clipApi(folder, clipId);
+  const clip = await api('GET', base);
+  const ready = clip.status === 'ready' && clip.frameCount > 0;
+  const N = clip.frameCount;
+  const ex = clip.extraction || {};
+
+  main.innerHTML = `
+    <div class="player">
+      <header class="topbar">
+        <div>
+          <a class="back" href="#/f/${enc(folder)}">← ${esc(folder)}</a>
+          <h1>${esc(clip.title)}</h1>
+          <small class="muted">${ready
+            ? `${N} frames · extraído a ${ex.fps} fps · ${clip.width}×${clip.height} · JPG ${Math.round(ex.quality * 100)}%`
+            : 'Este video aún no tiene frames extraídos.'}</small>
+        </div>
+        <div class="actions">
+          <button id="renameClip" class="ghost">Renombrar</button>
+          <select id="moveClip" title="Mover este video a otra carpeta">
+            <option value="">Mover a…</option>
+            ${folders.filter((f) => f.name !== folder).map((f) => `<option value="${esc(f.name)}">${esc(f.name)}</option>`).join('')}
+          </select>
+          <a class="button ghost" href="${videoUrl(folder, clip)}" target="_blank">Video original</a>
+          <button id="reextract" class="${ready ? 'ghost' : 'primary'}">${ready ? 'Re-extraer frames' : 'Extraer frames'}</button>
+          <button id="deleteClip" class="ghost danger">Eliminar</button>
+        </div>
+      </header>
+      ${ready ? `
+      <div class="stage" id="stage">
+        <img id="frame" alt="">
+        <img id="onion" alt="" hidden>
+        <span class="loading" id="loading"></span>
+      </div>
+      <div class="timeline">
+        <div class="marks" id="marks"></div>
+        <input type="range" id="scrub" min="0" max="${N - 1}" value="0" step="1">
+      </div>
+      <div class="controls">
+        <div class="group">
+          <button data-act="first" title="Primer frame (Inicio)">${icon('first')}</button>
+          <button data-act="prev" title="Frame anterior (←)">${icon('prev')}</button>
+          <button data-act="play" id="playBtn" class="primary play" title="Reproducir / pausar (Espacio)">${icon('play')}</button>
+          <button data-act="next" title="Frame siguiente (→)">${icon('next')}</button>
+          <button data-act="last" title="Último frame (Fin)">${icon('last')}</button>
+        </div>
+        <div class="group">
+          <span class="muted">Frame</span>
+          <input id="counter" type="number" min="1" max="${N}" value="1" class="num">
+          <span class="muted">/ ${N}</span>
+        </div>
+        <div class="group">
+          <label class="muted">Velocidad <input id="playFps" type="number" min="1" max="120" class="num" value="${clip.playFps || ex.fps}"> fps</label>
+          <label class="check"><input type="checkbox" id="loop" checked> Bucle</label>
+        </div>
+        <div class="group">
+          <button data-act="onion" id="onionBtn" title="Papel cebolla: muestra el frame anterior (O)">Papel cebolla</button>
+          <input type="range" id="onionOp" min="10" max="80" value="35" title="Opacidad del papel cebolla">
+        </div>
+        <div class="group">
+          <button data-act="prevMark" title="Ir a la marca anterior ([)">‹</button>
+          <button data-act="mark" id="markBtn" title="Marcar / desmarcar este frame como clave (K)">◆ Marca</button>
+          <button data-act="nextMark" title="Ir a la marca siguiente (])">›</button>
+          <button data-act="mirror" id="mirrorBtn" title="Voltear horizontalmente (M)">Espejo</button>
+        </div>
+        <div class="group">
+          <button data-act="download" class="primary" title="Descargar el frame actual como JPG (D)">⬇ Descargar frame</button>
+          <button data-act="downloadMarked" id="dlMarked" title="Descargar los frames marcados en un .zip">⬇ Marcados (.zip)</button>
+          <button data-act="downloadAll" id="dlAll" title="Descargar todos los frames en un .zip">⬇ Todos (.zip)</button>
+        </div>
+      </div>
+      <p class="hint">
+        <kbd>←</kbd><kbd>→</kbd> frame a frame · <kbd>Shift</kbd>+<kbd>←</kbd><kbd>→</kbd> 10 frames ·
+        <kbd>Espacio</kbd> reproducir · <kbd>O</kbd> papel cebolla · <kbd>K</kbd> marcar · <kbd>[</kbd><kbd>]</kbd> saltar marcas · <kbd>M</kbd> espejo · <kbd>D</kbd> descargar frame
+      </p>` : `
+      <div class="empty"><p>Pulsa <b>Extraer frames</b> para elegir fps, resolución y calidad.</p></div>`}
+    </div>`;
+
+  $('#renameClip').addEventListener('click', async () => {
+    const title = prompt('Nuevo nombre del video:', clip.title);
+    if (!title || title === clip.title) return;
+    await api('PATCH', base, { title });
+    router();
+  });
+  $('#moveClip').addEventListener('change', async (e) => {
+    const to = e.target.value;
+    if (!to) return;
+    try {
+      await api('POST', `${base}/move`, { to });
+      await loadFolders();
+      location.hash = `#/f/${enc(to)}/${enc(clip.id)}`;
+    } catch (err) {
+      e.target.value = '';
+      alert(err.message);
+    }
+  });
+  $('#deleteClip').addEventListener('click', async () => {
+    if (!confirm(`¿Eliminar "${clip.title}" y todos sus frames?`)) return;
+    await api('DELETE', base);
+    await loadFolders();
+    location.hash = `#/f/${enc(folder)}`;
+  });
+  $('#reextract').addEventListener('click', () => {
+    openExtractDialog({
+      heading: ready ? 'Re-extraer frames' : 'Extraer frames',
+      src: videoUrl(folder, clip),
+      title: clip.title,
+      settings: ex,
+      run: (s, ui) => extractInto(folder, clip, videoUrl(folder, clip), s, ui),
+      onDone: () => router(),
+    });
+  });
+
+  if (!ready) return;
+
+  const frameImg = $('#frame');
+  const onionImg = $('#onion');
+  const scrub = $('#scrub');
+  const counter = $('#counter');
+  const playBtn = $('#playBtn');
+  const stage = $('#stage');
+  const marks = new Set(clip.marks || []);
+  let i = 0;
+  let playing = false;
+  let onion = false;
+  let fps = clip.playFps || ex.fps;
+  let raf = 0;
+  let last = 0;
+  let acc = 0;
+  let alive = true;
+
+  // Precarga todos los frames para que el arrastre sea fluido.
+  (async () => {
+    const loading = $('#loading');
+    const BATCH = 12;
+    for (let k = 0; k < N && alive; k += BATCH) {
+      const batch = [];
+      for (let j = k; j < Math.min(k + BATCH, N); j++) {
+        const img = new Image();
+        img.src = frameUrl(folder, clip, j);
+        batch.push(img.decode().catch(() => {}));
+      }
+      await Promise.all(batch);
+      const done = Math.min(k + BATCH, N);
+      if (alive) loading.textContent = done < N ? `Cargando frames ${done}/${N}` : '';
+    }
+  })();
+
+  function show(n) {
+    i = clamp(n, 0, N - 1);
+    frameImg.src = frameUrl(folder, clip, i);
+    if (onion && i > 0) {
+      onionImg.src = frameUrl(folder, clip, i - 1);
+      onionImg.hidden = false;
+    } else {
+      onionImg.hidden = true;
+    }
+    scrub.value = i;
+    if (document.activeElement !== counter) counter.value = i + 1;
+    $('#markBtn').classList.toggle('on', marks.has(i));
+  }
+
+  function renderMarks() {
+    $('#marks').innerHTML = [...marks]
+      .map((m) => `<i style="left: calc(8px + (100% - 16px) * ${N > 1 ? m / (N - 1) : 0})" title="Frame ${m + 1}"></i>`)
+      .join('');
+  }
+  const saveMarks = () => api('PATCH', base, { marks: [...marks].sort((a, b) => a - b) }).catch(() => {});
+
+  function tick(t) {
+    if (!playing) return;
+    if (last) acc += t - last;
+    last = t;
+    const step = 1000 / fps;
+    let advance = Math.floor(acc / step);
+    if (advance > 0) {
+      acc -= advance * step;
+      let target = i + advance;
+      if (target > N - 1) {
+        if ($('#loop').checked) target %= N;
+        else {
+          show(N - 1);
+          return pause();
+        }
+      }
+      show(target);
+    }
+    raf = requestAnimationFrame(tick);
+  }
+  function play() {
+    if (playing) return;
+    if (i >= N - 1 && !$('#loop').checked) show(0);
+    playing = true;
+    last = 0;
+    acc = 0;
+    playBtn.innerHTML = icon('pause');
+    raf = requestAnimationFrame(tick);
+  }
+  function pause() {
+    playing = false;
+    cancelAnimationFrame(raf);
+    playBtn.innerHTML = icon('play');
+  }
+  const step = (d) => {
+    pause();
+    show(i + d);
+  };
+  const sortedMarks = () => [...marks].sort((a, b) => a - b);
+
+  const actions = {
+    first: () => step(-N),
+    prev: () => step(-1),
+    next: () => step(1),
+    last: () => step(N),
+    play: () => (playing ? pause() : play()),
+    onion: () => {
+      onion = !onion;
+      $('#onionBtn').classList.toggle('on', onion);
+      show(i);
+    },
+    mark: () => {
+      marks.has(i) ? marks.delete(i) : marks.add(i);
+      renderMarks();
+      show(i);
+      saveMarks();
+    },
+    prevMark: () => {
+      const m = sortedMarks().reverse().find((x) => x < i);
+      if (m !== undefined) step(m - i);
+    },
+    nextMark: () => {
+      const m = sortedMarks().find((x) => x > i);
+      if (m !== undefined) step(m - i);
+    },
+    mirror: () => {
+      stage.classList.toggle('mirror');
+      $('#mirrorBtn').classList.toggle('on', stage.classList.contains('mirror'));
+    },
+    download: async () => {
+      pause();
+      const blob = await fetch(frameUrl(folder, clip, i)).then((r) => r.blob());
+      downloadBlob(blob, `${fileBase}_frame_${pad(i + 1)}.jpg`);
+    },
+    downloadMarked: () => {
+      if (!marks.size) return alert('No hay frames marcados. Marca frames con el botón ◆ Marca o la tecla K.');
+      downloadZip(sortedMarks(), $('#dlMarked'), `${fileBase}_marcados.zip`);
+    },
+    downloadAll: () => downloadZip([...Array(N).keys()], $('#dlAll'), `${fileBase}_frames.zip`),
+  };
+
+  const fileBase = safeFileName(clip.title);
+  async function downloadZip(indices, btn, zipName) {
+    if (btn.disabled) return;
+    const label = btn.textContent;
+    btn.disabled = true;
+    try {
+      const files = [];
+      for (const [k, idx] of indices.entries()) {
+        btn.textContent = `Preparando ${k + 1}/${indices.length}…`;
+        const buf = await fetch(frameUrl(folder, clip, idx)).then((r) => {
+          if (!r.ok) throw new Error(`No se pudo leer el frame ${idx + 1}`);
+          return r.arrayBuffer();
+        });
+        files.push({ name: `${fileBase}_frame_${pad(idx + 1)}.jpg`, data: new Uint8Array(buf) });
+      }
+      downloadBlob(makeZip(files), zipName);
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      btn.textContent = label;
+      btn.disabled = false;
+    }
+  }
+
+  main.querySelector('.controls').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-act]');
+    if (btn) actions[btn.dataset.act]();
+  });
+  scrub.addEventListener('input', () => {
+    pause();
+    show(+scrub.value);
+  });
+  counter.addEventListener('change', () => step((+counter.value || 1) - 1 - i));
+  $('#playFps').addEventListener('change', (e) => {
+    fps = clamp(Math.round(+e.target.value) || ex.fps, 1, 120);
+    e.target.value = fps;
+    api('PATCH', base, { playFps: fps }).catch(() => {});
+  });
+  $('#onionOp').addEventListener('input', (e) => (onionImg.style.opacity = e.target.value / 100));
+  onionImg.style.opacity = 0.35;
+
+  const onKey = (e) => {
+    if (e.target.matches('input:not([type=range]), select, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
+    if ($('#extractDialog').open) return;
+    const map = {
+      ArrowLeft: () => step(e.shiftKey ? -10 : -1),
+      ArrowRight: () => step(e.shiftKey ? 10 : 1),
+      ' ': actions.play,
+      Home: actions.first,
+      End: actions.last,
+      o: actions.onion,
+      k: actions.mark,
+      '[': actions.prevMark,
+      ']': actions.nextMark,
+      m: actions.mirror,
+      d: actions.download,
+    };
+    const fn = map[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+    if (fn) {
+      e.preventDefault();
+      fn();
+    }
+  };
+  window.addEventListener('keydown', onKey);
+  cleanup = () => {
+    alive = false;
+    pause();
+    window.removeEventListener('keydown', onKey);
+  };
+
+  renderMarks();
+  show(0);
+}
+
+window.addEventListener('hashchange', router);
+loadFolders().then(router).catch((err) => {
+  main.innerHTML = `<div class="empty"><h2>No se pudo conectar con el servidor</h2><p>${esc(err.message)}</p></div>`;
+});

@@ -1,0 +1,13 @@
+{
+  "name": "frameref",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Biblioteca local de referencias de video para estudiar animación frame a frame",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FrameRef</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <a class="brand" href="#/">Frame<span>Ref</span></a>
+      <form id="newFolderForm" class="new-folder">
+        <input id="newFolderName" placeholder="Nueva carpeta…" maxlength="80" autocomplete="off">
+        <button class="primary" title="Crear carpeta">+</button>
+      </form>
+      <nav id="folderList" class="folder-list"></nav>
+    </aside>
+    <main id="main"></main>
+  </div>
+
+  <dialog id="extractDialog">
+    <form id="extractForm">
+      <h2 id="exHeading">Nuevo video</h2>
+      <video id="exPreview" controls muted playsinline></video>
+      <p id="exInfo" class="muted">Cargando video…</p>
+
+      <label>Nombre
+        <input name="clipTitle" required maxlength="120">
+      </label>
+      <div class="row">
+        <label>Frames por segundo
+          <input name="fps" type="number" min="1" max="120" step="1" value="24" list="fpsList">
+        </label>
+        <label>Resolución
+          <select name="scale">
+            <option value="1">100 % (original)</option>
+            <option value="0.75">75 %</option>
+            <option value="0.5">50 %</option>
+            <option value="0.25">25 %</option>
+          </select>
+        </label>
+      </div>
+      <label><span>Calidad JPG: <b id="qVal">85</b>%</span>
+        <input name="quality" type="range" min="30" max="100" step="5" value="85">
+      </label>
+      <div class="row">
+        <label>Inicio (s)
+          <span class="inline"><input name="start" type="number" min="0" step="0.01" value="0"><button type="button" data-set="start" title="Usar el tiempo actual del video">Actual</button></span>
+        </label>
+        <label>Fin (s)
+          <span class="inline"><input name="end" type="number" min="0" step="0.01"><button type="button" data-set="end" title="Usar el tiempo actual del video">Actual</button></span>
+        </label>
+      </div>
+      <p id="exEstimate" class="estimate"></p>
+      <div id="exProgress" class="progress" hidden>
+        <div class="bar"><i></i></div>
+        <span></span>
+      </div>
+      <menu>
+        <button type="button" id="exCancel" class="ghost">Cancelar</button>
+        <button type="submit" id="exGo" class="primary">Extraer frames</button>
+      </menu>
+    </form>
+  </dialog>
+
+  <datalist id="fpsList">
+    <option value="8"><option value="12"><option value="15"><option value="24"><option value="25"><option value="30"><option value="60">
+  </datalist>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

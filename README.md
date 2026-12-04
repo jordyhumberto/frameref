@@ -1,0 +1,71 @@
+# FrameRef
+
+Biblioteca local de referencias de video para estudiar animación frame a frame.
+
+## Requisitos
+
+- [Node.js](https://nodejs.org) 18 o superior (no hace falta instalar paquetes).
+- Chrome, Edge o Firefox.
+
+## Cómo iniciarla
+
+Doble clic en `iniciar.bat`, o en una terminal:
+
+```
+node server.js
+```
+
+y abre <http://localhost:5173>. Solo escucha en tu equipo (127.0.0.1).
+
+## Uso
+
+1. Crea una carpeta en la barra lateral (por ejemplo *Caminatas*, *Saltos*, *Acting*).
+2. Pulsa **Subir video** o arrastra un video a la carpeta.
+3. Elige **fps**, **resolución**, **calidad JPG** y, si quieres, un **inicio/fin** para recortar.
+4. Se extraen los frames y se abre el reproductor.
+
+Atajos del reproductor:
+
+| Tecla | Acción |
+|---|---|
+| ← / → | Frame anterior / siguiente |
+| Shift + ← / → | Saltar 10 frames |
+| Espacio | Reproducir / pausar |
+| Inicio / Fin | Primer / último frame |
+| O | Papel cebolla (muestra el frame anterior) |
+| K | Marcar el frame como clave |
+| [ / ] | Ir a la marca anterior / siguiente |
+| M | Espejo horizontal |
+| D | Descargar el frame actual (JPG) |
+
+Descargas: **⬇ Descargar frame** baja el frame que estás viendo; **⬇ Marcados (.zip)** baja
+solo los frames marcados con K; **⬇ Todos (.zip)** baja todos los frames del video.
+
+### Organizar
+
+- **Carpetas:** crear, renombrar y eliminar.
+- **Videos:** renombrar, eliminar y **mover a otra carpeta** (menú *Mover a…* en el reproductor,
+  o arrastrando la tarjeta sobre una carpeta de la barra lateral).
+- **Ordenar** los videos de una carpeta: *Mi orden*, *Más recientes*, *Más antiguos* o *Nombre (A-Z)*.
+  Si arrastras las tarjetas se guarda tu orden manual.
+
+Puedes **re-extraer** un video con otros ajustes cuando quieras; el original se conserva.
+
+## Dónde se guardan los datos
+
+Todo queda en la carpeta `library/`:
+
+```
+library/<carpeta>/<id del clip>/
+  video.mp4       video original
+  meta.json       nombre, ajustes de extracción, marcas
+  frames/00001.jpg …
+```
+
+Para hacer una copia de seguridad, copia la carpeta `library/`.
+
+## Formatos
+
+Los frames los extrae el navegador, así que el video debe poder reproducirse en él:
+**MP4 (H.264)** y **WebM** funcionan siempre. Los `.mov` en ProRes o algunos HEVC no;
+conviértelos antes a MP4 (por ejemplo con HandBrake).
