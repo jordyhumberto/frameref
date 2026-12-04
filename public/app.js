@@ -661,8 +661,11 @@ async function showPlayer(folder, clipId) {
       </header>
       ${ready ? `
       <div class="stage" id="stage">
-        <img id="frame" alt="">
-        <img id="onion" alt="" hidden>
+        <div class="layer" id="layer">
+          <img id="frame" alt="" draggable="false">
+          <img id="onion" alt="" draggable="false" hidden>
+        </div>
+        <span class="zoom-badge" id="zoomBadge" title="Zoom actual (doble clic: ajustar / 100 %)"></span>
         <span class="loading" id="loading"></span>
       </div>
       <div class="timeline">
@@ -697,6 +700,12 @@ async function showPlayer(folder, clipId) {
           <button data-act="mirror" id="mirrorBtn" title="Voltear horizontalmente (M)">Espejo</button>
         </div>
         <div class="group">
+          <button data-act="zoomOut" title="Alejar (-)">−</button>
+          <button data-act="zoomFit" title="Ajustar a la pantalla (0)">Ajustar</button>
+          <button data-act="zoom100" title="Tamaño real, 1 píxel = 1 píxel (1)">100 %</button>
+          <button data-act="zoomIn" title="Acercar (+)">+</button>
+        </div>
+        <div class="group">
           <button data-act="download" class="primary" title="Descargar el frame actual como JPG (D)">⬇ Descargar frame</button>
           <button data-act="downloadMarked" id="dlMarked" title="Descargar los frames marcados en un .zip">⬇ Marcados (.zip)</button>
           <button data-act="downloadAll" id="dlAll" title="Descargar todos los frames en un .zip">⬇ Todos (.zip)</button>
@@ -704,7 +713,8 @@ async function showPlayer(folder, clipId) {
       </div>
       <p class="hint">
         <kbd>←</kbd><kbd>→</kbd> frame a frame · <kbd>Shift</kbd>+<kbd>←</kbd><kbd>→</kbd> 10 frames ·
-        <kbd>Espacio</kbd> reproducir · <kbd>O</kbd> papel cebolla · <kbd>K</kbd> marcar · <kbd>[</kbd><kbd>]</kbd> saltar marcas · <kbd>M</kbd> espejo · <kbd>D</kbd> descargar frame
+        <kbd>Espacio</kbd> reproducir · <kbd>O</kbd> papel cebolla · <kbd>K</kbd> marcar · <kbd>[</kbd><kbd>]</kbd> saltar marcas · <kbd>M</kbd> espejo · <kbd>D</kbd> descargar frame<br>
+        Rueda del mouse: zoom · arrastrar: mover · doble clic: ajustar / 100 % · <kbd>+</kbd><kbd>-</kbd> zoom · <kbd>0</kbd> ajustar · <kbd>1</kbd> 100 %
       </p>` : `
       <div class="empty"><p>Pulsa <b>Extraer frames</b> para elegir fps, resolución y calidad.</p></div>`}
     </div>`;
@@ -752,6 +762,71 @@ async function showPlayer(folder, clipId) {
   const counter = $('#counter');
   const playBtn = $('#playBtn');
   const stage = $('#stage');
+  const layer = $('#layer');
+
+  // Zoom y desplazamiento: la capa que contiene los frames se escala y se mueve.
+  // `zoom` es relativo al ajuste a pantalla (1 = ajustado); el % mostrado es el real sobre los píxeles del frame.
+  const MAX_ZOOM = 16;
+  let zoom = 1;
+  let panX = 0;
+  let panY = 0;
+  const fitScale = () => Math.min(stage.clientWidth / clip.width, stage.clientHeight / clip.height);
+  const actualSizeZoom = () => Math.max(1, 1 / fitScale());
+  const stageCenter = () => [stage.clientWidth / 2, stage.clientHeight / 2];
+
+  function applyView() {
+    const w = stage.clientWidth;
+    const h = stage.clientHeight;
+    zoom = clamp(zoom, 1, MAX_ZOOM);
+    panX = clamp(panX, w - w * zoom, 0);
+    panY = clamp(panY, h - h * zoom, 0);
+    layer.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
+    stage.classList.toggle('zoomed', zoom > 1);
+    $('#zoomBadge').textContent = `${Math.round(fitScale() * zoom * 100)} %`;
+  }
+
+  // Acerca/aleja manteniendo fijo el punto (cx, cy) del stage.
+  function zoomTo(next, cx, cy) {
+    next = clamp(next, 1, MAX_ZOOM);
+    const k = next / zoom;
+    panX = cx - (cx - panX) * k;
+    panY = cy - (cy - panY) * k;
+    zoom = next;
+    applyView();
+  }
+  const pointInStage = (e) => {
+    const r = stage.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  };
+
+  stage.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    zoomTo(zoom * Math.exp(-e.deltaY * 0.0015), ...pointInStage(e));
+  }, { passive: false });
+  stage.addEventListener('dblclick', (e) => {
+    zoomTo(zoom > 1.001 ? 1 : actualSizeZoom(), ...pointInStage(e));
+  });
+
+  let drag = null;
+  stage.addEventListener('pointerdown', (e) => {
+    if (zoom <= 1 || e.button !== 0) return;
+    drag = { x: e.clientX, y: e.clientY, px: panX, py: panY };
+    stage.setPointerCapture(e.pointerId);
+    stage.classList.add('panning');
+  });
+  stage.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    panX = drag.px + e.clientX - drag.x;
+    panY = drag.py + e.clientY - drag.y;
+    applyView();
+  });
+  const endDrag = () => {
+    drag = null;
+    stage.classList.remove('panning');
+  };
+  stage.addEventListener('pointerup', endDrag);
+  stage.addEventListener('pointercancel', endDrag);
+  window.addEventListener('resize', applyView);
   const marks = new Set(clip.marks || []);
   let i = 0;
   let playing = false;
@@ -865,6 +940,10 @@ async function showPlayer(folder, clipId) {
       const m = sortedMarks().find((x) => x > i);
       if (m !== undefined) step(m - i);
     },
+    zoomIn: () => zoomTo(zoom * 1.5, ...stageCenter()),
+    zoomOut: () => zoomTo(zoom / 1.5, ...stageCenter()),
+    zoomFit: () => zoomTo(1, ...stageCenter()),
+    zoom100: () => zoomTo(actualSizeZoom(), ...stageCenter()),
     mirror: () => {
       stage.classList.toggle('mirror');
       $('#mirrorBtn').classList.toggle('on', stage.classList.contains('mirror'));
@@ -937,6 +1016,11 @@ async function showPlayer(folder, clipId) {
       ']': actions.nextMark,
       m: actions.mirror,
       d: actions.download,
+      '+': actions.zoomIn,
+      '=': actions.zoomIn,
+      '-': actions.zoomOut,
+      0: actions.zoomFit,
+      1: actions.zoom100,
     };
     const fn = map[e.key.length === 1 ? e.key.toLowerCase() : e.key];
     if (fn) {
@@ -949,10 +1033,12 @@ async function showPlayer(folder, clipId) {
     alive = false;
     pause();
     window.removeEventListener('keydown', onKey);
+    window.removeEventListener('resize', applyView);
   };
 
   renderMarks();
   show(0);
+  applyView();
 }
 
 window.addEventListener('hashchange', router);

@@ -16,6 +16,8 @@ Se usa solo en el equipo del usuario (escucha en 127.0.0.1). No hay cuentas, nub
   se puede **re-extraer** con otros ajustes.
 - Reproductor frame a frame: barra para arrastrar, ←/→, saltos de 10, reproducción en bucle a los
   fps que se quiera, papel cebolla (frame anterior), marcas de frames clave, espejo.
+- Zoom (hasta 16×) y desplazamiento sobre el frame; se conserva al cambiar de frame. Los frames viven dentro
+  de `#layer`, que recibe el `transform`; el % mostrado es el real sobre los píxeles del frame.
 - Descargar: el frame actual (JPG), los marcados (.zip) o todos (.zip).
 
 ## Arquitectura
@@ -48,5 +50,6 @@ Se usa solo en el equipo del usuario (escucha en 127.0.0.1). No hay cuentas, nub
 
 ## Ideas pendientes
 
-Ver la lista priorizada en la conversación o añadirla aquí cuando se decida: zoom y desplazamiento,
-dibujar encima del frame, notas por frame o por video, hoja de contactos, velocidad de extracción.
+En este orden: dibujar encima del frame (líneas de acción, arcos), notas por frame o por video,
+comparar dos frames/videos lado a lado, hoja de contactos exportable, cuadrícula/guías, importar
+carpetas de imágenes, buscar videos por nombre, guardar el espejo.

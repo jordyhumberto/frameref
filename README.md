@@ -37,6 +37,13 @@ Atajos del reproductor:
 | [ / ] | Ir a la marca anterior / siguiente |
 | M | Espejo horizontal |
 | D | Descargar el frame actual (JPG) |
+| Rueda del mouse | Zoom hacia el cursor |
+| Arrastrar (con zoom) | Mover la imagen |
+| Doble clic | Alternar ajustado / 100 % |
+| + / - | Acercar / alejar |
+| 0 / 1 | Ajustar a la pantalla / tamaño real (100 %) |
+
+El zoom se mantiene al cambiar de frame, para comparar la misma zona (una mano, un pie) de un frame a otro.
 
 Descargas: **⬇ Descargar frame** baja el frame que estás viendo; **⬇ Marcados (.zip)** baja
 solo los frames marcados con K; **⬇ Todos (.zip)** baja todos los frames del video.
