@@ -34,8 +34,9 @@ Se usa solo en el equipo del usuario (escucha en 127.0.0.1). No hay cuentas, nub
 
 - Sin dependencias ni build: se inicia con `iniciar.bat` o `node server.js` (puerto 5173).
 - Solo funcionan videos que el navegador pueda reproducir (MP4 H.264, WebM). ProRes/HEVC no.
-- La velocidad de extracción depende del navegador y del video; con WebM grabado por navegador fue lenta.
-  No se midió con MP4 reales. Si es un problema, la alternativa prevista es extraer con ffmpeg en el servidor.
+- Velocidad de extracción medida con un MP4 real (960×720, 24 fps): ~27 frames/s, sin frames repetidos.
+  Los WebM grabados por el navegador sí van lentos (~2 frames/s) por no tener índice de salto.
+  ffmpeg en el servidor queda como alternativa solo si aparece un video problemático (.mov, HEVC).
 - El ZIP de descarga se genera en el navegador, sin compresión (los JPG ya están comprimidos).
 - El espejo no se guarda; los fps de reproducción y las marcas sí.
 
