@@ -1,0 +1,51 @@
+# FrameRef
+
+## De qué trata
+
+Aplicación web **local y personal** para una persona que está aprendiendo animación y necesita
+sacar referencias de video. Se organiza en carpetas temáticas (Caminatas, Saltos, Acting…);
+en cada carpeta se suben videos, y cada video se estudia **frame a frame**.
+
+Se usa solo en el equipo del usuario (escucha en 127.0.0.1). No hay cuentas, nube ni despliegue.
+
+## Qué hace hoy
+
+- Carpetas: crear, renombrar, eliminar. Videos: subir, renombrar, eliminar, mover entre carpetas.
+- Ordenar videos: mi orden (arrastrando), recientes, antiguos, nombre.
+- Al subir un video el usuario elige **fps, resolución (100/75/50/25 %), calidad JPG y tramo inicio/fin**;
+  se puede **re-extraer** con otros ajustes.
+- Reproductor frame a frame: barra para arrastrar, ←/→, saltos de 10, reproducción en bucle a los
+  fps que se quiera, papel cebolla (frame anterior), marcas de frames clave, espejo.
+- Descargar: el frame actual (JPG), los marcados (.zip) o todos (.zip).
+
+## Arquitectura
+
+- `server.js`: servidor Node sin dependencias. API REST bajo `/api`, sirve `public/` y `library/`
+  (con soporte de Range para el video). Valida nombres de carpeta/clip para evitar salirse de `library/`.
+- `public/app.js`: SPA en JS puro (módulo ES) con rutas por hash (`#/f/<carpeta>/<clip>`).
+  **La extracción de frames ocurre en el navegador**: un `<video>` oculto + `<canvas>` hace seek por
+  frame, genera un JPG y lo sube con `PUT` al servidor. No se usa ffmpeg.
+- `public/style.css`, `public/index.html`: interfaz oscura; el diálogo de extracción vive en `index.html`.
+- Datos en `library/<carpeta>/<id>/` → `video.<ext>`, `meta.json` (título, ajustes, marcas, orden),
+  `frames/00001.jpg…`. La carpeta `library/` está en `.gitignore` (son archivos personales).
+- Preferencia de orden por carpeta en `localStorage` del navegador.
+
+## Decisiones y límites conocidos
+
+- Sin dependencias ni build: se inicia con `iniciar.bat` o `node server.js` (puerto 5173).
+- Solo funcionan videos que el navegador pueda reproducir (MP4 H.264, WebM). ProRes/HEVC no.
+- La velocidad de extracción depende del navegador y del video; con WebM grabado por navegador fue lenta.
+  No se midió con MP4 reales. Si es un problema, la alternativa prevista es extraer con ffmpeg en el servidor.
+- El ZIP de descarga se genera en el navegador, sin compresión (los JPG ya están comprimidos).
+- El espejo no se guarda; los fps de reproducción y las marcas sí.
+
+## Convenciones
+
+- Interfaz y textos en español. Código sin dependencias externas; mantenerlo así salvo que haya una razón fuerte.
+- Para probar: arrancar con la configuración `frameref` de `.claude/launch.json` y limpiar los datos de prueba
+  (borrar las carpetas creadas) al terminar.
+
+## Ideas pendientes
+
+Ver la lista priorizada en la conversación o añadirla aquí cuando se decida: zoom y desplazamiento,
+dibujar encima del frame, notas por frame o por video, hoja de contactos, velocidad de extracción.
