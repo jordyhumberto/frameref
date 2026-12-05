@@ -38,7 +38,12 @@ const videoUrl = (folder, clip) => `/library/${enc(folder)}/${enc(clip.id)}/${en
 function route() {
   try {
     const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
-    if (parts[0] === 'f' && parts[1]) return { folder: parts[1], clip: parts[2] || null };
+    if (parts[0] === 'f' && parts[1]) {
+      const r = { folder: parts[1], clip: parts[2] || null };
+      if (parts[3] === 'sheet') r.sheet = true;
+      if (parts[3] === 'frame') r.frame = Math.max(0, (parseInt(parts[4], 10) || 1) - 1); // en la URL va 1-based
+      return r;
+    }
     if (parts[0] === 'compare' && parts.length >= 3) return { compare: parts.slice(1) };
   } catch {}
   return {};
@@ -119,7 +124,8 @@ async function router() {
   renderSidebar();
   try {
     if (r.compare) await showCompare(r.compare);
-    else if (r.folder && r.clip) await showPlayer(r.folder, r.clip);
+    else if (r.folder && r.clip && r.sheet) await showSheet(r.folder, r.clip);
+    else if (r.folder && r.clip) await showPlayer(r.folder, r.clip, r.frame);
     else if (r.folder) await showFolder(r.folder);
     else if (folders.length) location.replace(`#/f/${enc(folders[0].name)}`);
     else showWelcome();
@@ -701,7 +707,7 @@ function strokeHit(s, x, y, W, H, tol) {
 
 /* ---------- Reproductor frame a frame ---------- */
 
-async function showPlayer(folder, clipId) {
+async function showPlayer(folder, clipId, startFrame = 0) {
   const base = clipApi(folder, clipId);
   const [clip, drawings] = await Promise.all([api('GET', base), api('GET', `${base}/drawings`).catch(() => ({}))]);
   const ready = clip.status === 'ready' && clip.frameCount > 0;
@@ -724,6 +730,7 @@ async function showPlayer(folder, clipId) {
             <option value="">Mover a…</option>
             ${folders.filter((f) => f.name !== folder).map((f) => `<option value="${esc(f.name)}">${esc(f.name)}</option>`).join('')}
           </select>
+          ${ready ? `<a class="button ghost" href="#/f/${enc(folder)}/${enc(clip.id)}/sheet" title="Ver todos los frames en una cuadrícula">Hoja de contactos</a>` : ''}
           ${ready ? `<a class="button ghost" href="#/compare/${enc(folder)}/${enc(clip.id)}" title="Compararlo con otro video, o con otro frame del mismo">Comparar</a>` : ''}
           <a class="button ghost" href="${videoUrl(folder, clip)}" target="_blank">Video original</a>
           <button id="reextract" class="${ready ? 'ghost' : 'primary'}">${ready ? 'Re-extraer frames' : 'Extraer frames'}</button>
@@ -1389,8 +1396,176 @@ async function showPlayer(folder, clipId) {
 
   renderMarks();
   renderNoteDots();
-  show(0);
+  show(startFrame);
   applyView();
+}
+
+/* ---------- Hoja de contactos ---------- */
+
+async function showSheet(folder, clipId) {
+  const base = clipApi(folder, clipId);
+  const [clip, drawings] = await Promise.all([api('GET', base), api('GET', `${base}/drawings`).catch(() => ({}))]);
+  if (!isReady(clip)) throw new Error('Este video aún no tiene frames extraídos.');
+  const N = clip.frameCount;
+  const marks = new Set(clip.marks || []);
+  const notes = clip.frameNotes || {};
+  const aspect = clip.height / clip.width;
+  const fileBase = safeFileName(clip.title);
+
+  main.innerHTML = `
+    <div class="sheet">
+      <header class="topbar">
+        <div>
+          <a class="back" href="#/f/${enc(folder)}/${enc(clip.id)}">← ${esc(clip.title)}</a>
+          <h1>Hoja de contactos</h1>
+          <small class="muted">${N} frames · extraído a ${clip.extraction.fps} fps · clic en un frame para abrirlo en el reproductor</small>
+        </div>
+        <div class="actions"><button id="shExport" class="primary">⬇ Descargar hoja (.jpg)</button></div>
+      </header>
+      <div class="sheetbar">
+        <label>Mostrar
+          <select id="shFilter">
+            <option value="all">Todos los frames</option>
+            <option value="marked">Solo marcados (${marks.size})</option>
+            <option value="notes">Solo con nota (${Object.keys(notes).length})</option>
+          </select>
+        </label>
+        <label>1 de cada <input id="shStep" type="number" min="1" max="999" value="1" class="num"> frames</label>
+        <label>Columnas <input id="shCols" type="range" min="2" max="12" value="6"> <b id="shColsVal">6</b></label>
+        <label class="check"><input type="checkbox" id="shNums" checked> Números</label>
+        <label class="check"><input type="checkbox" id="shDraw" checked> Dibujos</label>
+        <span class="muted" id="shCount"></span>
+      </div>
+      <section class="sheet-grid" id="shGrid"></section>
+    </div>`;
+
+  const grid = $('#shGrid');
+  let indices = [];
+
+  const frameHref = (i) => `#/f/${enc(folder)}/${enc(clip.id)}/frame/${i + 1}`;
+  function computeIndices() {
+    const filter = $('#shFilter').value;
+    const step = Math.max(1, Math.round(+$('#shStep').value) || 1);
+    let list = [...Array(N).keys()];
+    if (filter === 'marked') list = list.filter((i) => marks.has(i));
+    else if (filter === 'notes') list = list.filter((i) => notes[i]);
+    return list.filter((_, k) => k % step === 0);
+  }
+
+  function render() {
+    indices = computeIndices();
+    const cols = +$('#shCols').value;
+    $('#shColsVal').textContent = cols;
+    grid.style.setProperty('--cols', cols);
+    grid.classList.toggle('hide-nums', !$('#shNums').checked);
+    $('#shCount').textContent = `${indices.length} de ${N} frames` + (indices.length > 150 ? ' · son muchos, usa «1 de cada»' : '');
+    if (!indices.length) {
+      grid.innerHTML = '<div class="empty">No hay frames con ese filtro.</div>';
+      return;
+    }
+    grid.innerHTML = indices.map((i) => `
+      <a class="cell" href="${frameHref(i)}" style="aspect-ratio: ${clip.width} / ${clip.height}" title="${notes[i] ? esc(notes[i]) : `Frame ${i + 1}`}">
+        <img loading="lazy" decoding="async" draggable="false" src="${frameUrl(folder, clip, i)}" alt="">
+        ${drawings[i]?.length ? `<canvas class="cell-draw" data-i="${i}" width="320" height="${Math.round(320 * aspect)}"></canvas>` : ''}
+        <span class="cell-num">${i + 1}</span>
+        ${marks.has(i) ? '<span class="cell-mark" title="Frame marcado">◆</span>' : ''}
+        ${notes[i] ? '<span class="cell-note" title="Tiene nota"></span>' : ''}
+      </a>`).join('');
+    paintDrawings();
+  }
+  function paintDrawings() {
+    const on = $('#shDraw').checked;
+    grid.querySelectorAll('.cell-draw').forEach((cv) => {
+      const c = cv.getContext('2d');
+      c.clearRect(0, 0, cv.width, cv.height);
+      if (on) drawStrokes(c, drawings[cv.dataset.i], cv.width, cv.height);
+    });
+  }
+
+  ['#shFilter', '#shStep', '#shCols', '#shNums'].forEach((sel) => $(sel).addEventListener('input', render));
+  $('#shDraw').addEventListener('change', paintDrawings);
+
+  // Descarga: dibuja la cuadrícula completa en un solo canvas. Se reduce el tamaño de cada casilla si no cabe.
+  $('#shExport').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    if (!indices.length || btn.disabled) return;
+    const cols = +$('#shCols').value;
+    const showNums = $('#shNums').checked;
+    const showDraw = $('#shDraw').checked;
+    const gap = 8;
+    const pad = 20;
+    const headerH = 54;
+    const rows = Math.ceil(indices.length / cols);
+    const dims = (cw) => {
+      const ch = Math.round(cw * aspect);
+      return { cw, ch, W: pad * 2 + cols * cw + (cols - 1) * gap, H: headerH + pad + rows * ch + (rows - 1) * gap + pad };
+    };
+    let d = dims(480);
+    while ((d.H > 15000 || d.W * d.H > 120e6) && d.cw > 40) d = dims(Math.floor(d.cw * 0.9));
+
+    const label = btn.textContent;
+    btn.disabled = true;
+    try {
+      const out = document.createElement('canvas');
+      out.width = d.W;
+      out.height = d.H;
+      const x = out.getContext('2d');
+      x.fillStyle = '#121316';
+      x.fillRect(0, 0, d.W, d.H);
+      x.fillStyle = '#e8e9ec';
+      x.font = '600 22px "Segoe UI", sans-serif';
+      x.textBaseline = 'middle';
+      x.fillText(clip.title, pad, pad + 10);
+      x.fillStyle = '#9095a1';
+      x.font = '14px "Segoe UI", sans-serif';
+      x.fillText(`${indices.length} de ${N} frames · ${clip.extraction.fps} fps`, pad, pad + 36);
+
+      const fontSize = Math.max(10, Math.round(d.cw * 0.07));
+      for (let start = 0; start < indices.length; start += 8) {
+        const chunk = indices.slice(start, start + 8);
+        btn.textContent = `Generando ${Math.min(start + 8, indices.length)}/${indices.length}…`;
+        const bitmaps = await Promise.all(chunk.map((i) => fetch(frameUrl(folder, clip, i)).then((r) => r.blob()).then(createImageBitmap)));
+        chunk.forEach((i, k) => {
+          const pos = start + k;
+          const cx = pad + (pos % cols) * (d.cw + gap);
+          const cy = headerH + Math.floor(pos / cols) * (d.ch + gap);
+          x.drawImage(bitmaps[k], cx, cy, d.cw, d.ch);
+          bitmaps[k].close();
+          if (showDraw && drawings[i]?.length) {
+            x.save();
+            x.translate(cx, cy);
+            drawStrokes(x, drawings[i], d.cw, d.ch);
+            x.restore();
+          }
+          if (marks.has(i)) {
+            x.strokeStyle = '#ff8a3d';
+            x.lineWidth = Math.max(2, d.cw * 0.012);
+            x.strokeRect(cx + x.lineWidth / 2, cy + x.lineWidth / 2, d.cw - x.lineWidth, d.ch - x.lineWidth);
+          }
+          if (showNums) {
+            const text = String(i + 1);
+            x.font = `600 ${fontSize}px "Segoe UI", sans-serif`;
+            const tw = x.measureText(text).width;
+            x.fillStyle = '#000000b3';
+            x.fillRect(cx, cy + d.ch - fontSize * 1.6, tw + fontSize, fontSize * 1.6);
+            x.fillStyle = '#ffffff';
+            x.textBaseline = 'middle';
+            x.fillText(text, cx + fontSize / 2, cy + d.ch - fontSize * 0.8);
+          }
+        });
+      }
+      const blob = await new Promise((r) => out.toBlob(r, 'image/jpeg', 0.9));
+      if (!blob) throw new Error('El navegador no pudo generar una imagen tan grande. Prueba con menos frames o columnas.');
+      downloadBlob(blob, `${fileBase}_hoja.jpg`);
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      btn.textContent = label;
+      btn.disabled = false;
+    }
+  });
+
+  render();
 }
 
 /* ---------- Comparar dos videos (o dos frames) ---------- */

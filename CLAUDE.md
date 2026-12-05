@@ -33,6 +33,11 @@ Se usa solo en el equipo del usuario (escucha en 127.0.0.1). No hay cuentas, nub
   se encima sobre el L en la misma celda de la rejilla con `opacity`). No incluye dibujo ni notas: esos viven en el
   reproductor. Nada de esta vista se guarda en disco.
 
+- Hoja de contactos: ruta `#/f/<carpeta>/<clip>/sheet` (`showSheet`). Cuadrícula con filtros (todos / marcados /
+  con nota), "1 de cada N" y columnas; las miniaturas son los propios JPG con `loading="lazy"`. La descarga dibuja
+  todo en un canvas (casilla 480 px, reducida hasta que alto ≤ 15000 px y área ≤ 120 Mpx). Cada casilla enlaza a
+  `#/f/<carpeta>/<clip>/frame/<n>` (n es 1-based), que abre el reproductor en ese frame.
+
 ## Arquitectura
 
 - `server.js`: servidor Node sin dependencias. API REST bajo `/api`, sirve `public/` y `library/`
@@ -65,5 +70,5 @@ Se usa solo en el equipo del usuario (escucha en 127.0.0.1). No hay cuentas, nub
 
 ## Ideas pendientes
 
-En este orden: hoja de contactos exportable, cuadrícula/guías, importar
+En este orden: cuadrícula/guías sobre el frame, importar
 carpetas de imágenes, buscar videos por nombre, guardar el espejo.

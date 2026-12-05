@@ -62,6 +62,13 @@ Sirve para poner tu referencia junto a tu animación, o dos poses del mismo vide
 - *Superpuesto* (`V`): el video de la derecha, semitransparente, encima del de la izquierda.
 - Las flechas mueven el visor activo (el último que tocaste, con borde naranja).
 
+**Hoja de contactos** (botón *Hoja de contactos* en el reproductor): todos los frames de un video en una
+cuadrícula para ver el movimiento completo de un vistazo. Puedes mostrar todos, solo los marcados o solo los que
+tienen nota, tomar *1 de cada N* frames, cambiar las columnas y mostrar u ocultar números y dibujos. Los frames
+marcados llevan un rombo naranja y los que tienen nota un punto azul. Un clic en un frame lo abre en el reproductor.
+*⬇ Descargar hoja* guarda toda la cuadrícula como una sola imagen JPG (con números, marcas y dibujos si están
+activados). Si son demasiados frames, la imagen se reduce sola para no pasar el límite del navegador.
+
 El zoom se mantiene al cambiar de frame, para comparar la misma zona (una mano, un pie) de un frame a otro.
 
 Descargas: **⬇ Descargar frame** baja el frame que estás viendo; **⬇ Marcados (.zip)** baja

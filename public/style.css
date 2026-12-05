@@ -132,6 +132,20 @@ textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .notedots { position: absolute; left: 0; right: 0; bottom: 0; height: 8px; pointer-events: none; }
 .notedots i { position: absolute; bottom: 0; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: #6cb6ff; }
 button.has { box-shadow: inset 0 -3px 0 #6cb6ff; }
+/* Hoja de contactos */
+.sheetbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; padding: 10px 12px; margin-bottom: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.sheetbar label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.sheetbar b { color: var(--text); min-width: 18px; }
+.sheet-grid { display: grid; grid-template-columns: repeat(var(--cols, 6), minmax(0, 1fr)); gap: 6px; }
+.sheet-grid .empty { grid-column: 1 / -1; }
+.cell { position: relative; display: block; overflow: hidden; background: #0b0c0e; border: 2px solid transparent; border-radius: 6px; }
+.cell:hover { border-color: var(--accent); }
+.cell img, .cell .cell-draw { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.cell-num { position: absolute; left: 0; bottom: 0; padding: 1px 7px; font-size: 12px; background: #000b; color: #fff; border-top-right-radius: 6px; }
+.sheet-grid.hide-nums .cell-num { display: none; }
+.cell-mark { position: absolute; right: 4px; top: 2px; color: var(--accent); font-size: 14px; text-shadow: 0 0 3px #000; }
+.cell-note { position: absolute; left: 5px; top: 5px; width: 8px; height: 8px; border-radius: 50%; background: #6cb6ff; box-shadow: 0 0 3px #000; }
+
 /* Comparar */
 .compare { display: flex; flex-direction: column; height: calc(100vh - 40px); }
 .compare .topbar { margin-bottom: 8px; }
