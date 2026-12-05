@@ -39,6 +39,7 @@ function route() {
   try {
     const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
     if (parts[0] === 'f' && parts[1]) return { folder: parts[1], clip: parts[2] || null };
+    if (parts[0] === 'compare' && parts.length >= 3) return { compare: parts.slice(1) };
   } catch {}
   return {};
 }
@@ -117,7 +118,8 @@ async function router() {
   const r = route();
   renderSidebar();
   try {
-    if (r.folder && r.clip) await showPlayer(r.folder, r.clip);
+    if (r.compare) await showCompare(r.compare);
+    else if (r.folder && r.clip) await showPlayer(r.folder, r.clip);
     else if (r.folder) await showFolder(r.folder);
     else if (folders.length) location.replace(`#/f/${enc(folders[0].name)}`);
     else showWelcome();
@@ -722,6 +724,7 @@ async function showPlayer(folder, clipId) {
             <option value="">Mover a…</option>
             ${folders.filter((f) => f.name !== folder).map((f) => `<option value="${esc(f.name)}">${esc(f.name)}</option>`).join('')}
           </select>
+          ${ready ? `<a class="button ghost" href="#/compare/${enc(folder)}/${enc(clip.id)}" title="Compararlo con otro video, o con otro frame del mismo">Comparar</a>` : ''}
           <a class="button ghost" href="${videoUrl(folder, clip)}" target="_blank">Video original</a>
           <button id="reextract" class="${ready ? 'ghost' : 'primary'}">${ready ? 'Re-extraer frames' : 'Extraer frames'}</button>
           <button id="deleteClip" class="ghost danger">Eliminar</button>
@@ -1388,6 +1391,410 @@ async function showPlayer(folder, clipId) {
   renderNoteDots();
   show(0);
   applyView();
+}
+
+/* ---------- Comparar dos videos (o dos frames) ---------- */
+
+// Zoom y desplazamiento de un visor. `fit()` devuelve la escala del frame ajustado a la pantalla.
+function createZoomView({ stage, layer, badge, fit, onChange }) {
+  const MAX_ZOOM = 16;
+  const v = { zoom: 1, panX: 0, panY: 0 };
+  const actualSize = () => Math.max(1, 1 / fit());
+
+  function apply(notify = true) {
+    const w = stage.clientWidth;
+    const h = stage.clientHeight;
+    v.zoom = clamp(v.zoom, 1, MAX_ZOOM);
+    v.panX = clamp(v.panX, w - w * v.zoom, 0);
+    v.panY = clamp(v.panY, h - h * v.zoom, 0);
+    layer.style.transform = `translate(${v.panX}px, ${v.panY}px) scale(${v.zoom})`;
+    stage.classList.toggle('zoomed', v.zoom > 1);
+    badge.textContent = `${Math.round(fit() * v.zoom * 100)} %`;
+    if (notify) onChange?.({ ...v });
+  }
+  function zoomTo(next, cx, cy) {
+    next = clamp(next, 1, MAX_ZOOM);
+    const k = next / v.zoom;
+    v.panX = cx - (cx - v.panX) * k;
+    v.panY = cy - (cy - v.panY) * k;
+    v.zoom = next;
+    apply();
+  }
+  const point = (e) => {
+    const r = stage.getBoundingClientRect();
+    return [e.clientX - r.left, e.clientY - r.top];
+  };
+
+  stage.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    zoomTo(v.zoom * Math.exp(-e.deltaY * 0.0015), ...point(e));
+  }, { passive: false });
+  stage.addEventListener('dblclick', (e) => zoomTo(v.zoom > 1.001 ? 1 : actualSize(), ...point(e)));
+
+  let drag = null;
+  stage.addEventListener('pointerdown', (e) => {
+    if (v.zoom <= 1 || e.button !== 0) return;
+    drag = { x: e.clientX, y: e.clientY, px: v.panX, py: v.panY };
+    stage.setPointerCapture(e.pointerId);
+    stage.classList.add('panning');
+  });
+  stage.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    v.panX = drag.px + e.clientX - drag.x;
+    v.panY = drag.py + e.clientY - drag.y;
+    apply();
+  });
+  const end = () => {
+    drag = null;
+    stage.classList.remove('panning');
+  };
+  stage.addEventListener('pointerup', end);
+  stage.addEventListener('pointercancel', end);
+
+  return {
+    apply,
+    zoomTo,
+    fitView: () => zoomTo(1, stage.clientWidth / 2, stage.clientHeight / 2),
+    actualView: () => zoomTo(actualSize(), stage.clientWidth / 2, stage.clientHeight / 2),
+    get: () => ({ ...v }),
+    set: (next) => {
+      Object.assign(v, next);
+      apply(false);
+    },
+  };
+}
+
+async function preloadFrames(folder, clip, isAlive) {
+  for (let k = 0; k < clip.frameCount && isAlive(); k += 12) {
+    const batch = [];
+    for (let j = k; j < Math.min(k + 12, clip.frameCount); j++) {
+      const img = new Image();
+      img.src = frameUrl(folder, clip, j);
+      batch.push(img.decode().catch(() => {}));
+    }
+    await Promise.all(batch);
+  }
+}
+
+const isReady = (c) => c.status === 'ready' && c.frameCount > 0;
+
+async function showCompare(parts) {
+  const [fL, cL, fR = fL, cR = cL] = parts;
+  const [metaL, metaR, clipsL, clipsR] = await Promise.all([
+    api('GET', clipApi(fL, cL)),
+    api('GET', clipApi(fR, cR)),
+    api('GET', `/api/folders/${enc(fL)}/clips`),
+    fR === fL ? null : api('GET', `/api/folders/${enc(fR)}/clips`),
+  ]);
+  for (const [f, m] of [[fL, metaL], [fR, metaR]]) {
+    if (!isReady(m)) {
+      alert(`"${m.title}" aún no tiene frames extraídos. Extráelos primero.`);
+      location.replace(`#/f/${enc(f)}/${enc(m.id)}`);
+      return;
+    }
+  }
+
+  const pickerHtml = (side, folder, clip, clips) => `
+    <div class="cmp-picker" data-side="${side}">
+      <span class="side-tag">${side === 'L' ? 'Izquierda' : 'Derecha'}</span>
+      <select data-role="folder" title="Carpeta">${folders.map((f) => `<option value="${esc(f.name)}"${f.name === folder ? ' selected' : ''}>${esc(f.name)}</option>`).join('')}</select>
+      <select data-role="clip" title="Video">${clips.filter(isReady).map((c) => `<option value="${esc(c.id)}"${c.id === clip.id ? ' selected' : ''}>${esc(c.title)}</option>`).join('')}</select>
+    </div>`;
+  const stageHtml = (side) => `
+    <div class="stage cmp-stage" id="stage${side}" data-side="${side}">
+      <div class="layer"><img id="img${side}" alt="" draggable="false"></div>
+      <span class="zoom-badge" id="badge${side}"></span>
+    </div>`;
+  const scrubHtml = (side, clip) => `
+    <div class="cmp-scrub" data-side="${side}">
+      <input type="range" id="scrub${side}" min="0" max="${clip.frameCount - 1}" value="0" step="1">
+      <div class="cmp-step">
+        <button data-step="${side}" data-d="-1" title="Frame anterior">◀</button>
+        <input type="number" id="counter${side}" class="num" min="1" max="${clip.frameCount}" value="1">
+        <span class="muted">/ ${clip.frameCount}</span>
+        <button data-step="${side}" data-d="1" title="Frame siguiente">▶</button>
+      </div>
+    </div>`;
+
+  main.innerHTML = `
+    <div class="compare">
+      <header class="topbar">
+        <div>
+          <a class="back" href="#/f/${enc(fL)}/${enc(cL)}">← ${esc(metaL.title)}</a>
+          <h1>Comparar</h1>
+        </div>
+      </header>
+      <div class="cmp-grid cmp-pickers">${pickerHtml('L', fL, metaL, clipsL)}${pickerHtml('R', fR, metaR, clipsR || clipsL)}</div>
+      <div class="cmp-stages" id="stages">${stageHtml('L')}${stageHtml('R')}</div>
+      <div class="cmp-grid cmp-scrubs">${scrubHtml('L', metaL)}${scrubHtml('R', metaR)}</div>
+      <div class="controls">
+        <div class="group">
+          <button data-act="first" title="Ir al inicio (Inicio)">⏮</button>
+          <button data-act="prev" title="Frame anterior (←)">◀</button>
+          <button data-act="play" id="playBtn" class="primary play" title="Reproducir / pausar (Espacio)">▶</button>
+          <button data-act="next" title="Frame siguiente (→)">▶▶</button>
+          <button data-act="last" title="Ir al final (Fin)">⏭</button>
+        </div>
+        <div class="group">
+          <button data-act="sync" id="syncBtn" title="Mover los dos videos a la vez, manteniendo la diferencia de frames actual (S)">🔗 Sincronizar</button>
+          <label class="check"><input type="checkbox" id="linkZoom" checked> Vincular zoom</label>
+        </div>
+        <div class="group">
+          <button data-act="sideBySide" id="modeSide" class="on">Lado a lado</button>
+          <button data-act="overlay" id="modeOver" title="Pone el video de la derecha, semitransparente, sobre el de la izquierda (V)">Superpuesto</button>
+          <input type="range" id="ovOpacity" min="10" max="90" value="50" title="Opacidad del video de la derecha" hidden>
+        </div>
+        <div class="group">
+          <label class="muted">Velocidad <input id="fps" type="number" min="1" max="120" class="num" value="${metaL.playFps || metaL.extraction.fps}"> fps</label>
+          <label class="check"><input type="checkbox" id="loop" checked> Bucle</label>
+        </div>
+        <div class="group">
+          <button data-act="zoomFit" title="Ajustar el visor activo (0)">Ajustar</button>
+          <button data-act="zoom100" title="Tamaño real del visor activo (1)">100 %</button>
+        </div>
+      </div>
+      <p class="hint">
+        <kbd>←</kbd><kbd>→</kbd> frame (del visor activo, o de los dos si está sincronizado) · <kbd>Shift</kbd>+<kbd>←</kbd><kbd>→</kbd> 10 frames ·
+        <kbd>Espacio</kbd> reproducir · <kbd>S</kbd> sincronizar · <kbd>V</kbd> superpuesto · rueda: zoom · arrastrar: mover · <kbd>0</kbd> ajustar · <kbd>1</kbd> 100 %<br>
+        Truco: pon cada video en la misma pose, activa <b>Sincronizar</b> y avanza: se mantiene la diferencia de frames entre los dos.
+      </p>
+    </div>`;
+
+  const stagesEl = $('#stages');
+  const makePane = (side, folder, clip) => {
+    const p = {
+      side, folder, clip, N: clip.frameCount, i: 0,
+      stage: $(`#stage${side}`),
+      img: $(`#img${side}`),
+      scrub: $(`#scrub${side}`),
+      counter: $(`#counter${side}`),
+      show(n) {
+        p.i = clamp(n, 0, p.N - 1);
+        p.img.src = frameUrl(p.folder, p.clip, p.i);
+        p.scrub.value = p.i;
+        if (document.activeElement !== p.counter) p.counter.value = p.i + 1;
+      },
+    };
+    p.zv = createZoomView({
+      stage: p.stage,
+      layer: p.stage.querySelector('.layer'),
+      badge: $(`#badge${side}`),
+      fit: () => Math.min(p.stage.clientWidth / clip.width, p.stage.clientHeight / clip.height),
+      onChange: (v) => linkZoom && other(p).zv.set(v),
+    });
+    return p;
+  };
+  let linkZoom = true;
+  let sync = false;
+  let overlay = false;
+  let playing = false;
+  let raf = 0;
+  let last = 0;
+  let acc = 0;
+  let alive = true;
+  const panes = [makePane('L', fL, metaL), makePane('R', fR, metaR)];
+  const other = (p) => (p === panes[0] ? panes[1] : panes[0]);
+  let active = panes[0];
+
+  const setActive = (p) => {
+    active = p;
+    panes.forEach((q) => q.stage.classList.toggle('active', q === p));
+  };
+  panes.forEach((p) => {
+    p.stage.addEventListener('pointerdown', () => setActive(p));
+    $(`.cmp-scrub[data-side="${p.side}"]`).addEventListener('pointerdown', () => setActive(p));
+    $(`.cmp-scrub[data-side="${p.side}"]`).addEventListener('focusin', () => setActive(p));
+  });
+
+  // Mueve los dos visores la misma cantidad de frames, sin que ninguno se salga de su rango.
+  function moveBoth(d) {
+    const [a, b] = panes;
+    d = clamp(d, -Math.min(a.i, b.i), Math.min(a.N - 1 - a.i, b.N - 1 - b.i));
+    a.show(a.i + d);
+    b.show(b.i + d);
+  }
+  const moveActive = (d) => (sync ? moveBoth(d) : active.show(active.i + d));
+  const goto = (p, n) => (sync ? moveBoth(n - p.i) : p.show(n));
+
+  function advance(n) {
+    if (sync) {
+      const room = Math.min(panes[0].N - 1 - panes[0].i, panes[1].N - 1 - panes[1].i);
+      if (n <= room) return moveBoth(n);
+      if (!$('#loop').checked) {
+        moveBoth(room);
+        return pause();
+      }
+      // Vuelve al inicio conservando la diferencia de frames: el que va más atrasado queda en 0.
+      return moveBoth(-Math.min(panes[0].i, panes[1].i));
+    }
+    let atEnd = 0;
+    for (const p of panes) {
+      let t = p.i + n;
+      if (t > p.N - 1) {
+        if ($('#loop').checked) t %= p.N;
+        else {
+          t = p.N - 1;
+          atEnd++;
+        }
+      }
+      p.show(t);
+    }
+    if (atEnd === panes.length) pause();
+  }
+  function tick(t) {
+    if (!playing) return;
+    if (last) acc += t - last;
+    last = t;
+    const step = 1000 / clamp(+$('#fps').value || 24, 1, 120);
+    const n = Math.floor(acc / step);
+    if (n > 0) {
+      acc -= n * step;
+      advance(n);
+    }
+    if (playing) raf = requestAnimationFrame(tick);
+  }
+  function play() {
+    if (playing) return;
+    playing = true;
+    last = 0;
+    acc = 0;
+    $('#playBtn').textContent = '⏸';
+    raf = requestAnimationFrame(tick);
+  }
+  function pause() {
+    playing = false;
+    cancelAnimationFrame(raf);
+    $('#playBtn').textContent = '▶';
+  }
+
+  function setSync(on) {
+    sync = on;
+    $('#syncBtn').classList.toggle('on', on);
+  }
+  function setOverlay(on) {
+    overlay = on;
+    stagesEl.classList.toggle('overlay', on);
+    $('#modeSide').classList.toggle('on', !on);
+    $('#modeOver').classList.toggle('on', on);
+    $('#ovOpacity').hidden = !on;
+    if (on) {
+      // Con las imágenes encimadas el zoom tiene que ser el mismo en las dos.
+      linkZoom = true;
+      $('#linkZoom').checked = true;
+      other(active).zv.set(active.zv.get());
+    }
+    $('#linkZoom').disabled = on;
+    panes.forEach((p) => p.zv.apply(false));
+  }
+  const actions = {
+    first: () => (sync ? moveBoth(-Infinity) : panes.forEach((p) => p.show(0))),
+    last: () => (sync ? moveBoth(Infinity) : panes.forEach((p) => p.show(p.N - 1))),
+    prev: () => {
+      pause();
+      moveActive(-1);
+    },
+    next: () => {
+      pause();
+      moveActive(1);
+    },
+    play: () => (playing ? pause() : play()),
+    sync: () => setSync(!sync),
+    sideBySide: () => setOverlay(false),
+    overlay: () => setOverlay(!overlay),
+    zoomFit: () => active.zv.fitView(),
+    zoom100: () => active.zv.actualView(),
+  };
+  main.querySelector('.controls').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-act]');
+    if (btn) actions[btn.dataset.act]();
+  });
+  main.querySelectorAll('[data-step]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      pause();
+      const p = panes.find((q) => q.side === btn.dataset.step);
+      setActive(p);
+      goto(p, p.i + +btn.dataset.d);
+    });
+  });
+  panes.forEach((p) => {
+    p.scrub.addEventListener('input', () => {
+      pause();
+      goto(p, +p.scrub.value);
+    });
+    p.counter.addEventListener('change', () => {
+      pause();
+      goto(p, (+p.counter.value || 1) - 1);
+    });
+  });
+  $('#linkZoom').addEventListener('change', (e) => {
+    linkZoom = e.target.checked;
+    if (linkZoom) other(active).zv.set(active.zv.get());
+  });
+  $('#ovOpacity').addEventListener('input', (e) => stagesEl.style.setProperty('--ov', e.target.value / 100));
+  stagesEl.style.setProperty('--ov', 0.5);
+
+  // Selectores de carpeta y video de cada lado: cambiar uno vuelve a cargar la comparación.
+  const go = (side, f, c) => {
+    const L = side === 'L' ? [f, c] : [fL, cL];
+    const R = side === 'R' ? [f, c] : [fR, cR];
+    location.hash = `#/compare/${enc(L[0])}/${enc(L[1])}/${enc(R[0])}/${enc(R[1])}`;
+  };
+  main.querySelectorAll('.cmp-picker').forEach((picker) => {
+    const side = picker.dataset.side;
+    const currentFolder = side === 'L' ? fL : fR;
+    picker.querySelector('[data-role=clip]').addEventListener('change', (e) => go(side, currentFolder, e.target.value));
+    picker.querySelector('[data-role=folder]').addEventListener('change', async (e) => {
+      const ready = (await api('GET', `/api/folders/${enc(e.target.value)}/clips`)).filter(isReady);
+      if (!ready.length) {
+        alert('Esa carpeta no tiene videos con frames extraídos.');
+        e.target.value = currentFolder;
+        return;
+      }
+      go(side, e.target.value, ready[0].id);
+    });
+  });
+
+  const onKey = (e) => {
+    if (e.target.matches('input:not([type=range]), select, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
+    const map = {
+      ArrowLeft: () => {
+        pause();
+        moveActive(e.shiftKey ? -10 : -1);
+      },
+      ArrowRight: () => {
+        pause();
+        moveActive(e.shiftKey ? 10 : 1);
+      },
+      ' ': actions.play,
+      Home: actions.first,
+      End: actions.last,
+      s: actions.sync,
+      v: actions.overlay,
+      0: actions.zoomFit,
+      1: actions.zoom100,
+    };
+    const fn = map[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+    if (fn) {
+      e.preventDefault();
+      fn();
+    }
+  };
+  const onResize = () => panes.forEach((p) => p.zv.apply(false));
+  window.addEventListener('keydown', onKey);
+  window.addEventListener('resize', onResize);
+  cleanup = () => {
+    alive = false;
+    pause();
+    window.removeEventListener('keydown', onKey);
+    window.removeEventListener('resize', onResize);
+  };
+
+  setActive(panes[0]);
+  panes.forEach((p) => {
+    p.show(0);
+    p.zv.apply(false);
+    preloadFrames(p.folder, p.clip, () => alive);
+  });
 }
 
 window.addEventListener('hashchange', router);

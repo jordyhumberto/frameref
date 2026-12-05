@@ -54,6 +54,14 @@ talón") y una nota general del video. Se guardan solas. Los frames con nota lle
 de tiempo y el botón se subraya cuando el frame actual tiene nota. Al re-extraer se borran las notas por frame
 (los números cambian) pero se conserva la nota general.
 
+**Comparar** (botón *Comparar* en el reproductor): dos visores, cada uno con su carpeta, video, barra y zoom.
+Sirve para poner tu referencia junto a tu animación, o dos poses del mismo video (elige el mismo video a los dos lados).
+- *Sincronizar* (`S`): los dos avanzan a la vez **conservando la diferencia de frames** que tenían. Pon cada
+  video en la misma pose, activa la sincronización y avanza.
+- *Vincular zoom*: el zoom y el desplazamiento se copian de un visor al otro.
+- *Superpuesto* (`V`): el video de la derecha, semitransparente, encima del de la izquierda.
+- Las flechas mueven el visor activo (el último que tocaste, con borde naranja).
+
 El zoom se mantiene al cambiar de frame, para comparar la misma zona (una mano, un pie) de un frame a otro.
 
 Descargas: **⬇ Descargar frame** baja el frame que estás viendo; **⬇ Marcados (.zip)** baja

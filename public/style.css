@@ -132,6 +132,23 @@ textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .notedots { position: absolute; left: 0; right: 0; bottom: 0; height: 8px; pointer-events: none; }
 .notedots i { position: absolute; bottom: 0; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: #6cb6ff; }
 button.has { box-shadow: inset 0 -3px 0 #6cb6ff; }
+/* Comparar */
+.compare { display: flex; flex-direction: column; height: calc(100vh - 40px); }
+.compare .topbar { margin-bottom: 8px; }
+.cmp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.cmp-picker { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; min-width: 0; }
+.cmp-picker select { flex: 1; min-width: 0; }
+.side-tag { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; width: 74px; flex: none; }
+.cmp-stages { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: minmax(0, 1fr); gap: 10px; }
+.cmp-stage { flex: none; min-height: 0; border-width: 2px; }
+.cmp-stage.active { border-color: var(--accent); }
+.cmp-stages.overlay { grid-template-columns: 1fr; gap: 0; }
+.cmp-stages.overlay .cmp-stage { grid-area: 1 / 1; }
+.cmp-stages.overlay .cmp-stage[data-side="R"] { background: transparent; opacity: var(--ov, .5); border-color: transparent; }
+.cmp-scrub { padding-top: 10px; min-width: 0; }
+.cmp-scrub input[type=range] { width: 100%; display: block; }
+.cmp-step { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 4px; }
+.cmp-step button { height: 28px; padding: 0 10px; }
 .stage.zoomed { cursor: grab; }
 .stage.panning { cursor: grabbing; }
 .layer { position: absolute; inset: 0; transform-origin: 0 0; will-change: transform; }

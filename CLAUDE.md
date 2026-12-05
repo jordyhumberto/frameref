@@ -28,6 +28,11 @@ Se usa solo en el equipo del usuario (escucha en 127.0.0.1). No hay cuentas, nub
   automático por `PATCH` del clip. Los frames con nota se marcan con puntos en `#noteDots`. Re-extraer borra
   `frameNotes` (y no `note`).
 
+- Comparar: ruta `#/compare/<carpetaIzq>/<clipIzq>/<carpetaDer>/<clipDer>` (`showCompare`). Dos visores con selector de
+  carpeta/video, sincronización por diferencia de frames (`moveBoth`), zoom vinculado y modo superpuesto (el visor R
+  se encima sobre el L en la misma celda de la rejilla con `opacity`). No incluye dibujo ni notas: esos viven en el
+  reproductor. Nada de esta vista se guarda en disco.
+
 ## Arquitectura
 
 - `server.js`: servidor Node sin dependencias. API REST bajo `/api`, sirve `public/` y `library/`
@@ -49,6 +54,8 @@ Se usa solo en el equipo del usuario (escucha en 127.0.0.1). No hay cuentas, nub
   ffmpeg en el servidor queda como alternativa solo si aparece un video problemático (.mov, HEVC).
 - El ZIP de descarga se genera en el navegador, sin compresión (los JPG ya están comprimidos).
 - El espejo no se guarda; los fps de reproducción y las marcas sí.
+- La lógica de zoom/desplazamiento está duplicada: `showPlayer` la tiene inline (acoplada al dibujo) y la vista de
+  comparar usa `createZoomView`. Si se toca una, revisar la otra; unificarlas es una limpieza pendiente.
 
 ## Convenciones
 
@@ -58,5 +65,5 @@ Se usa solo en el equipo del usuario (escucha en 127.0.0.1). No hay cuentas, nub
 
 ## Ideas pendientes
 
-En este orden: comparar dos frames/videos lado a lado, hoja de contactos exportable, cuadrícula/guías, importar
+En este orden: hoja de contactos exportable, cuadrícula/guías, importar
 carpetas de imágenes, buscar videos por nombre, guardar el espejo.
