@@ -49,6 +49,11 @@ deshacer con `Ctrl+Z` y descargar junto al frame con *⬇ Frame con dibujo*. Con
 tenue el dibujo del frame anterior. Mientras dibujas, la rueda sigue haciendo zoom y el clic central mueve la imagen.
 Si re-extraes los frames de un video, sus dibujos se borran (los números de frame cambian).
 
+**Notas** (botón *📝 Notas* o tecla `N`): una nota para cada frame (por ejemplo "aquí el peso cae sobre el
+talón") y una nota general del video. Se guardan solas. Los frames con nota llevan un punto azul bajo la barra
+de tiempo y el botón se subraya cuando el frame actual tiene nota. Al re-extraer se borran las notas por frame
+(los números cambian) pero se conserva la nota general.
+
 El zoom se mantiene al cambiar de frame, para comparar la misma zona (una mano, un pie) de un frame a otro.
 
 Descargas: **⬇ Descargar frame** baja el frame que estás viendo; **⬇ Marcados (.zip)** baja

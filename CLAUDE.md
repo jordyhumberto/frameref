@@ -24,6 +24,10 @@ Se usa solo en el equipo del usuario (escucha en 127.0.0.1). No hay cuentas, nub
   resolución; se guardan en `library/<carpeta>/<id>/drawings.json` vía `GET/PUT .../drawings` y se borran al
   re-extraer. El `<canvas id="draw">` vive dentro de `#layer`, así que sigue al zoom y al espejo (la x se invierte).
 
+- Notas: una por frame (`frameNotes` en `meta.json`, `{ "<frame>": "texto" }`) y una general (`note`), con guardado
+  automático por `PATCH` del clip. Los frames con nota se marcan con puntos en `#noteDots`. Re-extraer borra
+  `frameNotes` (y no `note`).
+
 ## Arquitectura
 
 - `server.js`: servidor Node sin dependencias. API REST bajo `/api`, sirve `public/` y `library/`
@@ -54,5 +58,5 @@ Se usa solo en el equipo del usuario (escucha en 127.0.0.1). No hay cuentas, nub
 
 ## Ideas pendientes
 
-En este orden: notas por frame o por video, comparar dos frames/videos lado a lado, hoja de contactos exportable, cuadrícula/guías, importar
+En este orden: comparar dos frames/videos lado a lado, hoja de contactos exportable, cuadrícula/guías, importar
 carpetas de imágenes, buscar videos por nombre, guardar el espejo.

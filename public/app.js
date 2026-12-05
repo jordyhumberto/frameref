@@ -422,6 +422,7 @@ async function extractInto(folder, clip, src, s, ui) {
     playFps: s.fps,
     extractedAt: Date.now(),
     marks: [],
+    frameNotes: {},
   });
 }
 
@@ -738,6 +739,7 @@ async function showPlayer(folder, clipId) {
       </div>
       <div class="timeline">
         <div class="marks" id="marks"></div>
+        <div class="notedots" id="noteDots"></div>
         <input type="range" id="scrub" min="0" max="${N - 1}" value="0" step="1">
       </div>
       <div class="controls">
@@ -769,6 +771,7 @@ async function showPlayer(folder, clipId) {
         </div>
         <div class="group">
           <button data-act="draw" id="drawBtn" title="Dibujar sobre el frame (P)">✏ Dibujar</button>
+          <button data-act="notes" id="notesBtn" title="Notas del frame y del video (N)">📝 Notas</button>
         </div>
         <div class="group">
           <button data-act="zoomOut" title="Alejar (-)">−</button>
@@ -803,11 +806,20 @@ async function showPlayer(folder, clipId) {
           <button data-draw="export" title="Descargar este frame con los dibujos encima">⬇ Frame con dibujo</button>
         </div>
       </div>
+      <div class="notesbar" id="notesBar" hidden>
+        <label><span>Nota del frame <b id="noteFrameNo">1</b></span>
+          <textarea id="frameNote" rows="3" placeholder="Ej.: aquí el peso cae sobre el talón…"></textarea>
+        </label>
+        <label><span>Nota general del video</span>
+          <textarea id="clipNote" rows="3" placeholder="Qué quieres estudiar de este video…"></textarea>
+        </label>
+      </div>
       <p class="hint">
         <kbd>←</kbd><kbd>→</kbd> frame a frame · <kbd>Shift</kbd>+<kbd>←</kbd><kbd>→</kbd> 10 frames ·
         <kbd>Espacio</kbd> reproducir · <kbd>O</kbd> papel cebolla · <kbd>K</kbd> marcar · <kbd>[</kbd><kbd>]</kbd> saltar marcas · <kbd>M</kbd> espejo · <kbd>D</kbd> descargar frame<br>
         Rueda del mouse: zoom · arrastrar: mover · doble clic: ajustar / 100 % · <kbd>+</kbd><kbd>-</kbd> zoom · <kbd>0</kbd> ajustar · <kbd>1</kbd> 100 %<br>
-        Dibujo: <kbd>P</kbd> activar · <kbd>H</kbd> ocultar · <kbd>Ctrl</kbd>+<kbd>Z</kbd> deshacer · clic central o rueda para mover/zoom mientras dibujas
+        Dibujo: <kbd>P</kbd> activar · <kbd>H</kbd> ocultar · <kbd>Ctrl</kbd>+<kbd>Z</kbd> deshacer · clic central o rueda para mover/zoom mientras dibujas<br>
+        Notas: <kbd>N</kbd> abrir · se guardan solas · los frames con nota llevan un punto azul bajo la barra
       </p>` : `
       <div class="empty"><p>Pulsa <b>Extraer frames</b> para elegir fps, resolución y calidad.</p></div>`}
     </div>`;
@@ -1101,6 +1113,53 @@ async function showPlayer(folder, clipId) {
     }
   });
   setColor(color);
+  // Notas: una por frame (`frameNotes`, indexadas por frame) y una general del video (`note`), ambas en meta.json.
+  const frameNotes = { ...(clip.frameNotes || {}) };
+  let clipNote = clip.note || '';
+  let notesOpen = false;
+  let notesTimer = 0;
+  const frameNoteEl = $('#frameNote');
+  const clipNoteEl = $('#clipNote');
+  clipNoteEl.value = clipNote;
+
+  function saveNotesNow() {
+    clearTimeout(notesTimer);
+    notesTimer = 0;
+    return api('PATCH', base, { frameNotes, note: clipNote }).catch(() => {});
+  }
+  function saveNotesSoon() {
+    clearTimeout(notesTimer);
+    notesTimer = setTimeout(saveNotesNow, 600);
+  }
+  function renderNoteDots() {
+    $('#noteDots').innerHTML = Object.keys(frameNotes)
+      .map((f) => `<i style="left: calc(8px + (100% - 16px) * ${N > 1 ? f / (N - 1) : 0})" title="Frame ${+f + 1}: ${esc(frameNotes[f].slice(0, 60))}"></i>`)
+      .join('');
+  }
+  function syncNotes() {
+    $('#noteFrameNo').textContent = i + 1;
+    frameNoteEl.value = frameNotes[i] || '';
+    $('#notesBtn').classList.toggle('has', !!frameNotes[i]);
+  }
+  function setNotesOpen(on) {
+    notesOpen = on;
+    $('#notesBar').hidden = !on;
+    $('#notesBtn').classList.toggle('on', on);
+    applyView(); // el panel cambia la altura del stage
+    if (on) frameNoteEl.focus();
+  }
+  frameNoteEl.addEventListener('input', () => {
+    if (frameNoteEl.value.trim()) frameNotes[i] = frameNoteEl.value;
+    else delete frameNotes[i];
+    $('#notesBtn').classList.toggle('has', !!frameNotes[i]);
+    renderNoteDots();
+    saveNotesSoon();
+  });
+  clipNoteEl.addEventListener('input', () => {
+    clipNote = clipNoteEl.value;
+    saveNotesSoon();
+  });
+
   const marks = new Set(clip.marks || []);
   let i = 0;
   let playing = false;
@@ -1141,6 +1200,7 @@ async function showPlayer(folder, clipId) {
     if (document.activeElement !== counter) counter.value = i + 1;
     $('#markBtn').classList.toggle('on', marks.has(i));
     redrawCanvas();
+    syncNotes();
   }
 
   function renderMarks() {
@@ -1216,6 +1276,7 @@ async function showPlayer(folder, clipId) {
       if (m !== undefined) step(m - i);
     },
     draw: () => setDrawMode(!drawMode),
+    notes: () => setNotesOpen(!notesOpen),
     toggleDrawings,
     zoomIn: () => zoomTo(zoom * 1.5, ...stageCenter()),
     zoomOut: () => zoomTo(zoom / 1.5, ...stageCenter()),
@@ -1299,6 +1360,7 @@ async function showPlayer(folder, clipId) {
       m: actions.mirror,
       d: actions.download,
       p: actions.draw,
+      n: actions.notes,
       h: actions.toggleDrawings,
       '+': actions.zoomIn,
       '=': actions.zoomIn,
@@ -1319,9 +1381,11 @@ async function showPlayer(folder, clipId) {
     window.removeEventListener('keydown', onKey);
     window.removeEventListener('resize', applyView);
     if (saveTimer) saveNow();
+    if (notesTimer) saveNotesNow();
   };
 
   renderMarks();
+  renderNoteDots();
   show(0);
   applyView();
 }
