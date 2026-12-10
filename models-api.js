@@ -5,6 +5,7 @@ const fsp = fs.promises;
 const path = require('path');
 const { execFile } = require('child_process');
 const { pipeline } = require('stream/promises');
+const claude = require('./claude-review');
 
 const MODELS_DIR = path.join(__dirname, 'models');
 const SCRIPTS_DIR = path.join(__dirname, 'blender');
@@ -116,6 +117,19 @@ module.exports = function createModelsApi({ HttpError, sendJson, readJson, isSeg
     return { fps, smoothing: Math.min(3, Math.max(0, Number(smoothing) || 0)), travel: Boolean(travel), frames };
   }
 
+  async function applyPose(id, landmarks) {
+    const dir = dirOf(id);
+    const meta = await readMeta(id);
+    await fsp.writeFile(path.join(dir, 'pose.json'), JSON.stringify({ landmarks }));
+    await removeFiles(id, POSE_FILES);
+    meta.pose = null;
+    await writeMeta(meta);
+    await blender('pose.py', [dir]);
+    meta.pose = { createdAt: Date.now() };
+    await writeMeta(meta);
+    return meta;
+  }
+
   // seg = partes de la URL después de /api/models
   async function handle(req, res, seg, url) {
     const [id, action] = seg;
@@ -189,17 +203,28 @@ module.exports = function createModelsApi({ HttpError, sendJson, readJson, isSeg
     // POST /api/models/:id/pose  { landmarks } → pone el modelo en la pose detectada en una imagen
     if (action === 'pose' && method === 'POST') {
       const landmarks = validLandmarks((await readJson(req)).landmarks);
-      const meta = await readMeta(id);
-      if (!meta.rig) throw new HttpError(409, 'Primero hay que crearle los huesos a este modelo');
-      const dir = dirOf(id);
-      await fsp.writeFile(path.join(dir, 'pose.json'), JSON.stringify({ landmarks }));
-      await removeFiles(id, POSE_FILES);
-      meta.pose = null;
-      await writeMeta(meta);
-      await blender('pose.py', [dir]);
-      meta.pose = { createdAt: Date.now() };
-      await writeMeta(meta);
-      return sendJson(res, 200, meta);
+      if (!(await readMeta(id)).rig) throw new HttpError(409, 'Primero hay que crearle los huesos a este modelo');
+      return sendJson(res, 200, await applyPose(id, landmarks));
+    }
+
+    // POST /api/models/:id/review  { images, useApi } → Claude revisa la pose actual y la corrige
+    if (action === 'review' && method === 'POST') {
+      // Exigir JSON impide que otra página web abierta en el navegador gaste tu cuota.
+      if (!String(req.headers['content-type']).startsWith('application/json')) throw new HttpError(415, 'Se esperaba JSON');
+      const { images, useApi } = await readJson(req, 10e6);
+      if (!Array.isArray(images) || images.length !== 4 || !images.every((i) => typeof i === 'string' && /^[A-Za-z0-9+/=]+$/.test(i))) {
+        throw new HttpError(400, 'Faltan las imágenes de la pose');
+      }
+      if (!(await readMeta(id)).pose) throw new HttpError(409, 'Primero aplica una pose al modelo');
+      const previous = (await readJsonFile(path.join(dirOf(id), 'pose.json'))).landmarks;
+      let result;
+      try {
+        result = await claude.reviewPose({ images, landmarks: previous, useApi: Boolean(useApi) });
+      } catch (err) {
+        throw new HttpError(502, err.message);
+      }
+      const model = result.changed ? await applyPose(id, result.landmarks) : await readMeta(id);
+      return sendJson(res, 200, { model, review: result.review, changed: result.changed, previous });
     }
 
     // POST /api/models/:id/animate  { fps, smoothing, travel, frames } → anima el modelo con un tramo de video

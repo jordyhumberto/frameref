@@ -5,6 +5,7 @@ const fsp = fs.promises;
 const path = require('path');
 const { pipeline } = require('stream/promises');
 const createModelsApi = require('./models-api');
+const { hasApiKey } = require('./claude-review');
 
 const PORT = Number(process.env.PORT) || 5173;
 const HOST = '127.0.0.1';
@@ -106,6 +107,7 @@ const models = createModelsApi({ HttpError, sendJson, readJson, isSegment, exist
 async function handleApi(req, res, seg, url) {
   const method = req.method;
   if (seg[0] === 'models') return models.handle(req, res, seg.slice(1), url);
+  if (seg[0] === 'claude' && method === 'GET') return sendJson(res, 200, { apiKey: hasApiKey() });
   if (seg[0] !== 'folders') throw new HttpError(404, 'Ruta no encontrada');
   const [, folder, sub, clip, sub2, frame] = seg;
 

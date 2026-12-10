@@ -98,6 +98,37 @@ export function rememberModel(id) {
   }
 }
 
+const toBase64 = (canvas) => canvas.toDataURL('image/jpeg', 0.9).split(',')[1];
+
+// Recorte cuadrado de la foto alrededor de la persona, con o sin el esqueleto detectado encima.
+function personCrop(image, points, withSkeleton) {
+  const full = document.createElement('canvas');
+  full.width = image.naturalWidth;
+  full.height = image.naturalHeight;
+  const ctx = full.getContext('2d');
+  ctx.drawImage(image, 0, 0);
+  if (withSkeleton) drawSkeleton(ctx, points);
+  const b = boundsOf(points);
+  const side = Math.max(b.w, b.h) * 1.35;
+  const out = document.createElement('canvas');
+  out.width = out.height = 768;
+  out.getContext('2d').drawImage(full, b.x + b.w / 2 - side / 2, b.y + b.h / 2 - side / 2, side, side, 0, 0, 768, 768);
+  return toBase64(out);
+}
+
+async function renderImage(url) {
+  const image = new Image();
+  image.src = url;
+  await image.decode();
+  const out = document.createElement('canvas');
+  out.width = out.height = 640;
+  const ctx = out.getContext('2d');
+  ctx.fillStyle = '#1a1b1f';
+  ctx.fillRect(0, 0, 640, 640);
+  ctx.drawImage(image, 0, 0, 640, 640);
+  return toBase64(out);
+}
+
 export async function openPoseDialog({ imageUrl, frameNumber }) {
   const dialog = document.createElement('dialog');
   dialog.className = 'pose-dialog';
@@ -148,7 +179,10 @@ export async function openPoseDialog({ imageUrl, frameNumber }) {
   };
   const updateApply = () => {
     q('[data-apply]').disabled = busy || !pose || !models.length;
+    dialog.querySelectorAll('[data-review], [data-undo]').forEach((b) => (b.disabled = busy));
   };
+  let hasApiKey = false;
+  getJson('GET', '/api/claude').then((c) => (hasApiKey = c.apiKey)).catch(() => {});
 
   const image = new Image();
   image.src = imageUrl;
@@ -230,7 +264,8 @@ export async function openPoseDialog({ imageUrl, frameNumber }) {
     detect();
   };
 
-  function showResult(model) {
+  // `used` es la detección con la que se creó la pose que se está mostrando.
+  function showResult(model, used) {
     const v = model.pose.createdAt;
     const url = (file) => `/models/${enc(model.id)}/${file}?v=${v}`;
     const name = `${model.title.replace(/[<>:"/\\|?*]/g, '') || 'modelo'}_frame${frameNumber}`;
@@ -244,7 +279,63 @@ export async function openPoseDialog({ imageUrl, frameNumber }) {
         <a class="button primary" href="${url('posed.glb')}" download="${esc(name)}.glb">⬇ GLB</a>
         <a class="button" href="${url('posed.fbx')}" download="${esc(name)}.fbx">⬇ FBX</a>
         <a class="button" href="${url('posed.blend')}" download="${esc(name)}.blend">⬇ Blender</a>
-      </div>`;
+      </div>
+      <div class="claude-box">
+        <button data-review>✨ Revisar con Claude</button>
+        ${hasApiKey ? '<select data-source aria-label="Con qué pagar"><option value="">Mi suscripción</option><option value="api">API de pago</option></select>' : '<span class="muted small">usa tu suscripción</span>'}
+      </div>
+      <div data-review-out></div>`;
+    q('[data-review]').onclick = () => review(model, used, url);
+  }
+
+  async function review(model, used, url) {
+    const out = q('[data-review-out]');
+    const useApi = q('[data-source]')?.value === 'api';
+    busy = true;
+    updateApply();
+    out.innerHTML = '<p class="status busy">Claude está comparando la foto con el modelo… (puede tardar medio minuto)</p>';
+    try {
+      const images = [
+        personCrop(image, used.points, false),
+        personCrop(image, used.points, true),
+        await renderImage(url('pose_front.png')),
+        await renderImage(url('pose_side.png')),
+      ];
+      const result = await getJson('POST', `/api/models/${enc(model.id)}/review`, { images, useApi });
+      if (!dialog.open) return;
+      showResult(result.model, used);
+      const { review: r } = result;
+      const changes = [
+        ...(r.swap_arms ? ['Intercambió los brazos'] : []),
+        ...(r.swap_legs ? ['Intercambió las piernas'] : []),
+        ...r.corrections.map((c) => c.reason),
+      ];
+      q('[data-review-out]').innerHTML = `
+        <div class="review">
+          <p><b>${result.changed ? 'Claude corrigió la pose' : 'Claude no encontró errores'}.</b> ${esc(r.summary)}</p>
+          ${changes.length ? `<ul>${changes.map((c) => `<li>${esc(c)}</li>`).join('')}</ul><button data-undo>↶ Deshacer corrección</button>` : ''}
+        </div>`;
+      const undo = q('[data-undo]');
+      if (undo) {
+        undo.onclick = async () => {
+          busy = true;
+          updateApply();
+          q('[data-review-out]').innerHTML = '<p class="status busy">Recuperando la pose anterior…</p>';
+          try {
+            showResult(await getJson('POST', `/api/models/${enc(model.id)}/pose`, { landmarks: result.previous }), used);
+          } catch (err) {
+            q('[data-review-out]').innerHTML = `<p class="status error">${esc(err.message)}</p>`;
+          }
+          busy = false;
+          updateApply();
+        };
+      }
+    } catch (err) {
+      if (!dialog.open) return;
+      out.innerHTML = `<p class="status error">${esc(err.message)}</p>`;
+    }
+    busy = false;
+    updateApply();
   }
 
   q('[data-apply]').onclick = async () => {
@@ -255,10 +346,11 @@ export async function openPoseDialog({ imageUrl, frameNumber }) {
     const info = q('[data-status]');
     q('[data-result]').innerHTML = '';
     status(info, 'busy', 'Blender está posando el modelo…');
+    const used = pose;
     try {
-      const model = await getJson('POST', `/api/models/${enc(id)}/pose`, { landmarks: pose.world });
+      const model = await getJson('POST', `/api/models/${enc(id)}/pose`, { landmarks: used.world });
       status(info, '', '');
-      showResult(model);
+      showResult(model, used);
     } catch (err) {
       status(info, 'error', err.message);
     }

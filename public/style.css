@@ -288,3 +288,9 @@ button[hidden], .button[hidden], select[hidden] { display: none; }
 .anim-player input { flex: 1; min-width: 0; }
 .anim-player button { width: 46px; }
 @media (max-width: 760px) { .anim-views { grid-template-columns: 1fr; } }
+
+/* Revisión con Claude */
+.claude-box { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+.review { margin-top: 8px; padding: 10px 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+.review p { margin: 0; }
+.review ul { margin: 6px 0 8px; padding-left: 20px; }

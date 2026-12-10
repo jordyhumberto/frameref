@@ -65,6 +65,13 @@ No quiere depender de manejar Blender a mano: Blender es solo el motor que corre
   Exporta `anim.glb/.fbx/.blend` y renderiza `anim_preview/`. La lógica de posar es común: `blender/posing.py`.
   Probado: 21 frames de carrera, todos detectados; GLB y FBX coinciden con el .blend.
 
+- Revisar con Claude (en el diálogo de posar): `claude-review.js` ejecuta `claude -p` (stream-json, sin herramientas,
+  con `--json-schema`) y le envía 4 imágenes más la dirección de cada segmento; Claude devuelve direcciones nuevas o
+  intercambio de lados, se aplican sobre los 33 puntos y se re-ejecuta `pose.py`. Endpoint `POST /api/models/:id/review`.
+  Se eliminan las variables `ANTHROPIC_*`/`CLAUDE*` del proceso hijo para usar la suscripción; la API de pago solo si
+  existe `FRAMEREF_API_KEY` (o `ANTHROPIC_API_KEY`) y el usuario la elige (ese modo no se ha probado).
+  Probado: en una pose estropeada a propósito corrigió el muslo (55°→9°) y el brazo (137°→33°); una pose buena no la tocó.
+
 ## Arquitectura
 
 - `server.js`: servidor Node sin dependencias. API REST bajo `/api`, sirve `public/` y `library/`
@@ -105,8 +112,8 @@ No quiere depender de manejar Blender a mano: Blender es solo el motor que corre
 
 ## Ideas pendientes
 
-Siguiente paso del objetivo principal: poder corregir a mano una pose o un frame de la animación, y usar Claude
-(suscripción del usuario) para revisar y corregir poses. También: pies que no resbalen, y ciclos en bucle.
+Siguiente paso del objetivo principal: poder corregir a mano una pose o un frame de la animación, y revisar con
+Claude los frames de una animación (hoy solo poses sueltas). También: pies que no resbalen, y ciclos en bucle.
 
 Otras ideas. En este orden: cuadrícula/guías sobre el frame, importar
 carpetas de imágenes, buscar videos por nombre, guardar el espejo.

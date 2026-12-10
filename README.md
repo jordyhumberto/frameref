@@ -11,7 +11,10 @@ frame a frame y pasa el movimiento a un personaje 3D.
 - **Posar el personaje** copiando la pose de la persona en un frame.
 - **Animar el personaje** con un tramo de video, y descargarlo en GLB, FBX o Blender.
 
-Todo funciona en tu equipo: no hay cuentas, no se sube nada a la nube y no se gastan tokens de IA.
+- **Revisar la pose con Claude** (opcional): compara la foto con el modelo y corrige los errores.
+
+Todo funciona en tu equipo, sin cuentas ni nube. La única excepción es la revisión con Claude, y solo
+cuando pulsas su botón.
 
 ## Requisitos
 
@@ -132,6 +135,22 @@ node instalar-detector.js
 
 La profundidad se estima a partir de una sola imagen, así que conviene revisar la vista *Desde un lado*.
 Funciona mejor con el cuerpo entero a la vista; no sirve para personajes que no sean humanos.
+
+## Revisar la pose con Claude
+
+Necesita [Claude Code](https://claude.com/claude-code) instalado y con la sesión iniciada (`claude`, luego `/login`).
+
+Después de aplicar una pose, pulsa **✨ Revisar con Claude**. Claude compara la foto, el esqueleto detectado y el
+modelo visto desde dos ángulos; si algo no coincide (un brazo hacia otro lado, piernas intercambiadas), lo corrige
+y te explica qué cambió. Con **Deshacer corrección** vuelves a la pose anterior. Suele tardar entre 5 y 30 segundos.
+
+- **Por defecto usa tu suscripción** de Claude: cuenta dentro de tus límites de uso, sin pagar aparte.
+- **API de pago (opcional):** si antes de iniciar la app defines la variable de entorno `FRAMEREF_API_KEY`,
+  aparece un selector para elegirla.
+- Al revisar se envían a Anthropic un recorte del frame y las imágenes del modelo.
+- Es para uso personal con tu propia cuenta.
+
+Variables opcionales: `FRAMEREF_CLAUDE_MODEL` (por defecto `sonnet`) y `CLAUDE_PATH`.
 
 ## Animar un modelo con un tramo de video
 
