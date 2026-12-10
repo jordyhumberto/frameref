@@ -105,6 +105,7 @@ Abre un video, pulsa **🧍 Posar modelo**, luego **Aplicar pose** y por último
 |---|---|
 | "No encontré Claude Code" | Repite el paso 1 y reinicia la app. Si está instalado en otro sitio, define `CLAUDE_PATH`. |
 | "Claude Code no tiene sesión iniciada" | Opción B: ejecuta `claude` y `/login`. Opción A: comprueba que elegiste **API de pago**. |
+| "La clave de API no es válida" | Crea una clave nueva y repite el `setx` de la opción A. |
 | No aparece el selector **API de pago** | La app no ve tu clave: cierra la ventana de la app y la terminal, y ábrelas de nuevo. |
 
 ## Uso

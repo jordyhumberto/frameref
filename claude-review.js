@@ -124,6 +124,18 @@ Instrucciones:
 - No juzgues dedos, cara, ropa ni proporciones: el maniquí no es igual a la persona.`;
 }
 
+// Convierte el error de Claude Code en un mensaje que diga qué hacer.
+function explain(detail, useApi) {
+  if (useApi && /api key|authenticat|log ?in|401/i.test(detail)) {
+    return 'La clave de API no es válida. Revisa la variable FRAMEREF_API_KEY y vuelve a abrir la app.';
+  }
+  if (/log ?in|authenticat/i.test(detail)) {
+    return 'Claude Code no tiene sesión iniciada. Abre una terminal, escribe "claude" y usa /login.'
+      + (apiKey() ? ' O elige "API de pago" junto al botón.' : '');
+  }
+  return `Claude no pudo revisar la pose: ${detail}`;
+}
+
 // Ejecuta Claude Code una sola vez, sin herramientas: solo mira las imágenes y responde con el esquema.
 async function runClaude(content, useApi) {
   // Se limpian las variables de entorno para que no se use por accidente una clave de API
@@ -159,9 +171,7 @@ async function runClaude(content, useApi) {
         if (result && !result.is_error && result.structured_output) return resolve(result.structured_output);
         const detail = String(result?.result || err || 'sin respuesta').slice(0, 300);
         console.error(`Claude Code falló: ${detail}`);
-        reject(new Error(/log ?in|authenticat|api key/i.test(detail)
-          ? 'Claude Code no tiene sesión iniciada. Abre una terminal, escribe "claude" y usa /login.'
-          : `Claude no pudo revisar la pose: ${detail}`));
+        reject(new Error(explain(detail, useApi)));
       });
       child.stdin.on('error', () => {}); // si el proceso muere antes, ya se informa en 'close'
       child.stdin.end(JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n');
