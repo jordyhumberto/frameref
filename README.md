@@ -10,8 +10,8 @@ frame a frame y pasa el movimiento a un personaje 3D.
 - **Ponerle huesos** a un personaje humanoide que no los tiene.
 - **Posar el personaje** copiando la pose de la persona en un frame.
 - **Animar el personaje** con un tramo de video, y descargarlo en GLB, FBX o Blender.
-
 - **Revisar la pose con Claude** (opcional): compara la foto con el modelo y corrige los errores.
+  [Cómo conectar tu cuenta](#conectar-tu-propia-cuenta-de-claude).
 
 Todo funciona en tu equipo, sin cuentas ni nube. La única excepción es la revisión con Claude, y solo
 cuando pulsas su botón.
@@ -38,6 +38,74 @@ node server.js
 ```
 
 y abre <http://localhost:5173>. Solo escucha en tu equipo (127.0.0.1).
+
+## Conectar tu propia cuenta de Claude
+
+Solo hace falta para el botón **✨ Revisar con Claude**; todo lo demás funciona sin cuenta.
+
+Este repositorio **no incluye ninguna cuenta ni clave**. La app ejecuta el programa Claude Code instalado en
+tu computadora, y cada persona usa lo suyo.
+
+### Paso 1: instalar Claude Code
+
+En Windows, abre PowerShell y ejecuta:
+
+```powershell
+irm https://claude.ai/install.ps1 | iex
+```
+
+Para macOS, Linux u otras formas de instalarlo, mira la
+[guía oficial](https://code.claude.com/docs/en/setup). Cierra la terminal, abre una nueva y comprueba:
+
+```powershell
+claude --version
+```
+
+### Paso 2: conectar tu cuenta
+
+Elige **una** de las dos opciones.
+
+#### Opción A: clave de API (recomendada si descargaste este proyecto)
+
+Se paga por uso, aparte de cualquier suscripción.
+
+1. Entra en <https://platform.claude.com>, crea tu cuenta y añade saldo.
+2. En **API Keys**, crea una clave y cópiala.
+3. Guárdala en tu equipo (cambia `tu-clave` por la tuya):
+
+   ```powershell
+   setx FRAMEREF_API_KEY "tu-clave"
+   ```
+
+4. Cierra la terminal y la app, y vuelve a abrir la app.
+5. Al revisar una pose, elige **API de pago** en el selector que aparece junto al botón.
+
+No escribas la clave dentro de los archivos del proyecto ni la subas a git.
+
+#### Opción B: tu suscripción de Claude (uso personal)
+
+1. En una terminal, escribe:
+
+   ```powershell
+   claude
+   ```
+
+2. Dentro, escribe `/login`, elige tu cuenta de Claude y autoriza en el navegador.
+3. Sal con `/exit` y abre la app. No hay que configurar nada más.
+
+> **Importante:** esta opción es solo para tu uso personal, en tu equipo y con tu cuenta. Anthropic no permite
+> que aplicaciones de terceros ofrezcan el acceso con la suscripción de claude.ai sin su autorización. Si vas a
+> distribuir la app o usarla para dar un servicio a otras personas, usa la opción A.
+
+### Paso 3: probar
+
+Abre un video, pulsa **🧍 Posar modelo**, luego **Aplicar pose** y por último **✨ Revisar con Claude**.
+
+| Problema | Solución |
+|---|---|
+| "No encontré Claude Code" | Repite el paso 1 y reinicia la app. Si está instalado en otro sitio, define `CLAUDE_PATH`. |
+| "Claude Code no tiene sesión iniciada" | Opción B: ejecuta `claude` y `/login`. Opción A: comprueba que elegiste **API de pago**. |
+| No aparece el selector **API de pago** | La app no ve tu clave: cierra la ventana de la app y la terminal, y ábrelas de nuevo. |
 
 ## Uso
 
@@ -138,19 +206,14 @@ Funciona mejor con el cuerpo entero a la vista; no sirve para personajes que no 
 
 ## Revisar la pose con Claude
 
-Necesita [Claude Code](https://claude.com/claude-code) instalado y con la sesión iniciada (`claude`, luego `/login`).
+Antes, [conecta tu cuenta](#conectar-tu-propia-cuenta-de-claude).
 
 Después de aplicar una pose, pulsa **✨ Revisar con Claude**. Claude compara la foto, el esqueleto detectado y el
 modelo visto desde dos ángulos; si algo no coincide (un brazo hacia otro lado, piernas intercambiadas), lo corrige
 y te explica qué cambió. Con **Deshacer corrección** vuelves a la pose anterior. Suele tardar entre 5 y 30 segundos.
 
-- **Por defecto usa tu suscripción** de Claude: cuenta dentro de tus límites de uso, sin pagar aparte.
-- **API de pago (opcional):** si antes de iniciar la app defines la variable de entorno `FRAMEREF_API_KEY`,
-  aparece un selector para elegirla.
-- Al revisar se envían a Anthropic un recorte del frame y las imágenes del modelo.
-- Es para uso personal con tu propia cuenta.
-
-Variables opcionales: `FRAMEREF_CLAUDE_MODEL` (por defecto `sonnet`) y `CLAUDE_PATH`.
+Al revisar se envían a Anthropic un recorte del frame y las imágenes del modelo. Por defecto se usa el modelo
+`sonnet`; se puede cambiar con la variable `FRAMEREF_CLAUDE_MODEL`.
 
 ## Animar un modelo con un tramo de video
 
