@@ -8,6 +8,15 @@ en cada carpeta se suben videos, y cada video se estudia **frame a frame**.
 
 Se usa solo en el equipo del usuario (escucha en 127.0.0.1). No hay cuentas, nube ni despliegue.
 
+## Objetivo principal
+
+Usar las referencias para **posar y animar modelos 3D**. El usuario tiene modelos humanoides **sin huesos** y
+quiere: (1) ponerles esqueleto [hecho], (2) detectar la pose de una imagen de referencia y aplicarla al modelo [hecho],
+(3) hacer lo mismo con una secuencia de video para obtener la animación [hecho]. Quiere que la IA de apoyo sea Claude
+usando **su suscripción de Claude Code** (vía `claude -p` desde el servidor, sin `ANTHROPIC_API_KEY` en el proceso
+hijo), con la opción de activar una API key de pago. Es para uso personal: no distribuirlo con login de claude.ai.
+No quiere depender de manejar Blender a mano: Blender es solo el motor que corre por detrás.
+
 ## Qué hace hoy
 
 - Carpetas: crear, renombrar, eliminar. Videos: subir, renombrar, eliminar, mover entre carpetas.
@@ -38,6 +47,24 @@ Se usa solo en el equipo del usuario (escucha en 127.0.0.1). No hay cuentas, nub
   todo en un canvas (casilla 480 px, reducida hasta que alto ≤ 15000 px y área ≤ 120 Mpx). Cada casilla enlaza a
   `#/f/<carpeta>/<clip>/frame/<n>` (n es 1-based), que abre el reproductor en ese frame.
 
+- Modelos 3D (`#/models`, `#/models/<id>`, en `public/models.js`): subir `.glb`/`.fbx`/`.obj` o crear un maniquí de
+  prueba; el usuario ajusta 21 articulaciones sobre una vista de frente y otra de perfil (con simetría) y Blender crea
+  19 huesos (`hips`, `spine`, `chest`, `neck`, `head`, y por lado `shoulder`, `upper_arm`, `forearm`, `hand`, `thigh`,
+  `shin`, `foot` con sufijo `.L`/`.R`), calcula los pesos, renderiza una pose de prueba y exporta GLB, FBX y .blend.
+
+- Posar modelo (botón en el reproductor, `public/pose.js`): MediaPipe Pose detecta a la persona del frame **en el
+  navegador** (opcionalmente dentro de un recuadro que dibuja el usuario) y envía los 33 puntos 3D a
+  `POST /api/models/:id/pose`; `blender/pose.py` orienta los huesos, apoya el modelo en el suelo y exporta
+  `posed.glb/.fbx/.blend` (la pose va como animación de 1 fotograma). Solo se guarda la última pose por modelo.
+  Probado con 16 frames reales: detectó 14 sin ayuda y 1 más con recuadro (el otro tenía la cabeza fuera de cuadro).
+
+- Animar modelo (botón *Animar* del reproductor, `public/anim.js`): detecta la pose en cada frame de un tramo (2–300),
+  siguiendo a la persona con un recuadro alrededor de la detección anterior, y llama a `POST /api/models/:id/animate`.
+  `blender/animate.py` interpola los frames sin detección, suaviza (gaussiano), y en modo "en el sitio" apoya cada
+  frame en el suelo; en modo "con desplazamiento" usa la posición 2D de la cadera (solo sirve con cámara quieta).
+  Exporta `anim.glb/.fbx/.blend` y renderiza `anim_preview/`. La lógica de posar es común: `blender/posing.py`.
+  Probado: 21 frames de carrera, todos detectados; GLB y FBX coinciden con el .blend.
+
 ## Arquitectura
 
 - `server.js`: servidor Node sin dependencias. API REST bajo `/api`, sirve `public/` y `library/`
@@ -45,6 +72,14 @@ Se usa solo en el equipo del usuario (escucha en 127.0.0.1). No hay cuentas, nub
 - `public/app.js`: SPA en JS puro (módulo ES) con rutas por hash (`#/f/<carpeta>/<clip>`).
   **La extracción de frames ocurre en el navegador**: un `<video>` oculto + `<canvas>` hace seek por
   frame, genera un JPG y lo sube con `PUT` al servidor. No se usa ffmpeg.
+- `models-api.js`: API `/api/models`; ejecuta Blender en segundo plano (uno a la vez). Lo busca en Steam o en
+  `Program Files\Blender Foundation`; se puede forzar con la variable `BLENDER_PATH`. Probado con Blender 5.3.1.
+- `blender/`: scripts de Python. `prepare.py` (une mallas, pies en z=0, frente hacia -Y, renders y propuesta de
+  articulaciones), `rig.py` (esqueleto y pesos; si el cálculo automático falla usa una copia remallada, y en último
+  caso el hueso más cercano), `mannequin.py`, `common.py`. Avisan con `FRAMEREF_OK` / `FRAMEREF_ERROR:`.
+- Datos de modelos en `models/<id>/` (en `.gitignore`). Las coordenadas de articulaciones son de Blender (Z arriba).
+- `instalar-detector.js`: descarga MediaPipe (`@mediapipe/tasks-vision` 1.3.0 y el modelo `heavy`, ~46 MB) a
+  `public/vendor/` (en `.gitignore`). Es la única dependencia externa.
 - `public/style.css`, `public/index.html`: interfaz oscura; el diálogo de extracción vive en `index.html`.
 - Datos en `library/<carpeta>/<id>/` → `video.<ext>`, `meta.json` (título, ajustes, marcas, orden),
   `frames/00001.jpg…`. La carpeta `library/` está en `.gitignore` (son archivos personales).
@@ -70,5 +105,8 @@ Se usa solo en el equipo del usuario (escucha en 127.0.0.1). No hay cuentas, nub
 
 ## Ideas pendientes
 
-En este orden: cuadrícula/guías sobre el frame, importar
+Siguiente paso del objetivo principal: poder corregir a mano una pose o un frame de la animación, y usar Claude
+(suscripción del usuario) para revisar y corregir poses. También: pies que no resbalen, y ciclos en bucle.
+
+Otras ideas. En este orden: cuadrícula/guías sobre el frame, importar
 carpetas de imágenes, buscar videos por nombre, guardar el espejo.

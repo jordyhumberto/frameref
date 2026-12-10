@@ -1,15 +1,34 @@
 # FrameRef
 
-Biblioteca local de referencias de video para estudiar animación frame a frame.
+Aplicación web local para **aprender animación a partir de videos de referencia**: estudia un video
+frame a frame y pasa el movimiento a un personaje 3D.
+
+## Qué puedes hacer
+
+- **Biblioteca de referencias:** carpetas de videos con reproductor frame a frame, papel cebolla, zoom,
+  dibujo y notas sobre cada frame, comparación lado a lado y hoja de contactos.
+- **Ponerle huesos** a un personaje humanoide que no los tiene.
+- **Posar el personaje** copiando la pose de la persona en un frame.
+- **Animar el personaje** con un tramo de video, y descargarlo en GLB, FBX o Blender.
+
+Todo funciona en tu equipo: no hay cuentas, no se sube nada a la nube y no se gastan tokens de IA.
 
 ## Requisitos
 
 - [Node.js](https://nodejs.org) 18 o superior (no hace falta instalar paquetes).
 - Chrome, Edge o Firefox.
+- Solo para los modelos 3D: [Blender](https://www.blender.org) (probado con la versión 5.3).
+- Solo para detectar poses: el detector MediaPipe, que se instala una vez con `node instalar-detector.js`.
 
 ## Cómo iniciarla
 
-Doble clic en `iniciar.bat`, o en una terminal:
+```
+git clone https://github.com/jordyhumberto/frameref.git
+cd frameref
+node instalar-detector.js
+```
+
+Después, doble clic en `iniciar.bat`, o en una terminal:
 
 ```
 node server.js
@@ -84,9 +103,56 @@ solo los frames marcados con K; **⬇ Todos (.zip)** baja todos los frames del v
 
 Puedes **re-extraer** un video con otros ajustes cuando quieras; el original se conserva.
 
+## Modelos 3D: ponerle huesos a un personaje
+
+Necesita [Blender](https://www.blender.org) instalado (no hace falta abrirlo).
+
+1. Entra en **🦴 Modelos 3D** y sube un `.glb`, `.fbx` u `.obj` (o pulsa *Crear maniquí de prueba*).
+   El personaje debe estar de pie, con los brazos y las piernas separados del cuerpo (pose T o A).
+2. Arrastra los puntos hasta cada articulación, de frente y de perfil. Si no mira de frente, usa *Girar 90°*.
+3. Pulsa **Crear huesos**. Revisa la pose de prueba y, si algo se deforma mal, mueve los puntos y repite.
+4. Descarga el resultado en **GLB**, **FBX** o **.blend**.
+
+Los modelos se guardan en la carpeta `models/`. Si Blender no se encuentra, define la variable de entorno
+`BLENDER_PATH` con la ruta de `blender.exe`.
+
+## Posar un modelo con un frame de referencia
+
+La primera vez, descarga el detector de poses (unos 46 MB; luego funciona sin internet):
+
+```
+node instalar-detector.js
+```
+
+1. Abre un video, ve al frame que te interesa y pulsa **🧍 Posar modelo**.
+2. Comprueba que el esqueleto dibujado coincide con la persona. Si no la encuentra o está lejos,
+   arrastra un recuadro a su alrededor.
+3. Elige un modelo con huesos y pulsa **Aplicar pose**.
+4. Descarga el modelo ya posado en GLB, FBX o .blend.
+
+La profundidad se estima a partir de una sola imagen, así que conviene revisar la vista *Desde un lado*.
+Funciona mejor con el cuerpo entero a la vista; no sirve para personajes que no sean humanos.
+
+## Animar un modelo con un tramo de video
+
+1. En el reproductor, ve al frame donde empieza el movimiento y pulsa **🎬 Animar**.
+2. Elige hasta qué frame (hasta 300) y el modelo. Si hay varias personas, dibuja un recuadro sobre la que quieras.
+   - **En el sitio:** el modelo no avanza; ideal para ciclos de caminata o carrera.
+   - **Con desplazamiento:** avanza y salta como en el video. Solo funciona bien si la cámara no se mueve.
+3. Pulsa **Crear animación**. Verás el video y el modelo reproduciéndose juntos.
+4. Descarga la animación en GLB, FBX o .blend.
+
+Elige tramos continuos (sin cortes de cámara) y con la persona entera a la vista. Si el movimiento se ve
+brusco, vuelve a extraer el video con más fps; si tiembla, sube el *Suavizado*.
+
+## Tiempos aproximados
+
+Medido en un portátil con RTX 4050: crear los huesos tarda unos segundos, y animar un tramo de 24 frames
+unos 6 segundos. Los tramos más largos tardan en proporción (300 frames, alrededor de un minuto).
+
 ## Dónde se guardan los datos
 
-Todo queda en la carpeta `library/`:
+Los videos quedan en la carpeta `library/`:
 
 ```
 library/<carpeta>/<id del clip>/
@@ -95,7 +161,9 @@ library/<carpeta>/<id del clip>/
   frames/00001.jpg …
 ```
 
-Para hacer una copia de seguridad, copia la carpeta `library/`.
+Los modelos 3D, con sus huesos, poses y animaciones, quedan en `models/<id>/`.
+
+Para hacer una copia de seguridad, copia las carpetas `library/` y `models/`. Ninguna de las dos se sube a git.
 
 ## Formatos
 

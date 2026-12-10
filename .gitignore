@@ -1,4 +1,7 @@
 library/
+models/
+public/vendor/
+__pycache__/
 node_modules/
 .claude/
 *.log

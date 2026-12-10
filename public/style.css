@@ -218,3 +218,73 @@ menu { display: flex; justify-content: flex-end; gap: 8px; margin: 4px 0 0; padd
   .row { grid-template-columns: 1fr; }
   .notesbar { grid-template-columns: 1fr; }
 }
+
+/* Modelos 3D */
+.side-link { display: block; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); color: var(--muted); }
+.side-link:hover { background: var(--panel-2); color: var(--text); }
+.side-link.active { background: var(--panel-2); color: var(--text); box-shadow: inset 3px 0 var(--accent); }
+.status { padding: 10px 12px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); }
+.status[hidden] { display: none; }
+.status.error { border-color: var(--danger); color: var(--danger); }
+.status.busy::before { content: ''; display: inline-block; width: 12px; height: 12px; margin-right: 8px; vertical-align: -1px; border: 2px solid var(--accent); border-top-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.joint-views { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.joint-views figure, .rig-previews figure { margin: 0; min-width: 0; }
+.joint-views figcaption { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; margin-bottom: 4px; }
+.joint-view { position: relative; width: 100%; max-width: calc(100vh - 240px); min-width: 240px; aspect-ratio: 1; margin: 0 auto; background: #0b0c0e; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.joint-view img, .joint-view svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.joint-view img { opacity: .75; user-select: none; }
+.joint-view svg { touch-action: none; user-select: none; }
+.joint-view line { stroke-width: 3; opacity: .8; pointer-events: none; }
+.joint-view circle { stroke: #000; stroke-width: 2; cursor: grab; }
+.joint-view circle:hover { stroke: #fff; stroke-width: 3; }
+.joint-view line.center { stroke: var(--accent); }
+.joint-view line.left { stroke: #6cb6ff; }
+.joint-view line.right { stroke: #6fdc8c; }
+.joint-view circle.center { fill: var(--accent); }
+.joint-view circle.left { fill: #6cb6ff; }
+.joint-view circle.right { fill: #6fdc8c; }
+.jointbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; margin-top: 10px; }
+.jointbar label { display: flex; align-items: center; gap: 6px; }
+.joint-label { margin-right: auto; }
+#mdResult h2 { margin: 24px 0 8px; }
+.rig-previews { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.rig-previews img { display: block; width: 100%; max-width: 560px; margin: 0 auto; background: #0b0c0e; border: 1px solid var(--line); border-radius: var(--radius); }
+.rig-previews figcaption { margin-top: 4px; text-align: center; font-size: 13px; color: var(--muted); }
+.downloads { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+@media (max-width: 760px) { .joint-views, .rig-previews { grid-template-columns: 1fr; } }
+
+/* Posar modelo */
+.pose-dialog { width: min(1100px, calc(100vw - 32px)); padding: 16px 20px 20px; overflow-y: auto; }
+.pose-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+.pose-cols { display: grid; grid-template-columns: 1.25fr 1fr; gap: 18px; align-items: start; }
+.pose-cols > div { min-width: 0; }
+.pose-canvas { display: block; max-width: 100%; max-height: 60vh; margin: 0 auto; background: #000; border-radius: 8px; cursor: crosshair; touch-action: none; }
+.pose-dialog .status { margin: 8px 0; }
+.pose-dialog .small button { height: 26px; padding: 0 8px; margin-left: 4px; }
+.pose-controls { display: flex; gap: 8px; }
+.pose-controls select { flex: 1; min-width: 0; }
+.pose-previews { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.pose-previews figure { margin: 0; min-width: 0; }
+.pose-previews img { display: block; width: 100%; background: #0b0c0e; border: 1px solid var(--line); border-radius: 8px; }
+.pose-previews figcaption { margin-top: 3px; text-align: center; font-size: 12px; color: var(--muted); }
+@media (max-width: 760px) { .pose-cols { grid-template-columns: 1fr; } }
+/* El atributo hidden debe ganar al display de los botones y selectores. */
+button[hidden], .button[hidden], select[hidden] { display: none; }
+
+/* Animar modelo */
+.anim-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.anim-form label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.anim-form button { margin-left: auto; }
+.anim-views { display: grid; grid-template-columns: 1.6fr 1fr 1fr; gap: 8px; align-items: start; }
+.anim-views figure { margin: 0; min-width: 0; }
+.anim-views figure:first-child:has(~ figure[hidden]) { grid-column: 1 / -1; } /* sin resultado, el frame ocupa todo */
+.anim-views figure[hidden] { display: none; }
+.anim-views .pose-canvas { max-height: 52vh; }
+.anim-views img { display: block; width: 100%; background: #0b0c0e; border: 1px solid var(--line); border-radius: 8px; }
+.anim-views figcaption { margin-top: 3px; text-align: center; font-size: 12px; color: var(--muted); }
+.anim-player { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.anim-player[hidden] { display: none; }
+.anim-player input { flex: 1; min-width: 0; }
+.anim-player button { width: 46px; }
+@media (max-width: 760px) { .anim-views { grid-template-columns: 1fr; } }

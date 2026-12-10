@@ -1,3 +1,7 @@
+import { showModels, showModel } from './models.js';
+import { openPoseDialog } from './pose.js';
+import { openAnimDialog } from './anim.js';
+
 const $ = (sel, el = document) => el.querySelector(sel);
 const enc = encodeURIComponent;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -45,6 +49,7 @@ function route() {
       return r;
     }
     if (parts[0] === 'compare' && parts.length >= 3) return { compare: parts.slice(1) };
+    if (parts[0] === 'models') return { models: true, model: parts[1] || null };
   } catch {}
   return {};
 }
@@ -57,7 +62,8 @@ async function loadFolders() {
 }
 
 function renderSidebar() {
-  const current = route().folder;
+  const { folder: current, models } = route();
+  $('#modelsLink').classList.toggle('active', Boolean(models));
   $('#folderList').innerHTML = folders.length
     ? folders.map((f) => `
         <a href="#/f/${enc(f.name)}" data-folder="${esc(f.name)}" class="${f.name === current ? 'active' : ''}">
@@ -123,7 +129,10 @@ async function router() {
   const r = route();
   renderSidebar();
   try {
-    if (r.compare) await showCompare(r.compare);
+    if (r.models) {
+      const leave = r.model ? await showModel(main, r.model) : await showModels(main);
+      cleanup = leave;
+    } else if (r.compare) await showCompare(r.compare);
     else if (r.folder && r.clip && r.sheet) await showSheet(r.folder, r.clip);
     else if (r.folder && r.clip) await showPlayer(r.folder, r.clip, r.frame);
     else if (r.folder) await showFolder(r.folder);
@@ -784,6 +793,10 @@ async function showPlayer(folder, clipId, startFrame = 0) {
           <button data-act="notes" id="notesBtn" title="Notas del frame y del video (N)">📝 Notas</button>
         </div>
         <div class="group">
+          <button data-act="pose" title="Poner un modelo 3D en la pose de la persona de este frame">🧍 Posar modelo</button>
+          <button data-act="animate" title="Animar un modelo 3D con un tramo de este video, desde este frame">🎬 Animar</button>
+        </div>
+        <div class="group">
           <button data-act="zoomOut" title="Alejar (-)">−</button>
           <button data-act="zoomFit" title="Ajustar a la pantalla (0)">Ajustar</button>
           <button data-act="zoom100" title="Tamaño real, 1 píxel = 1 píxel (1)">100 %</button>
@@ -1287,6 +1300,14 @@ async function showPlayer(folder, clipId, startFrame = 0) {
     },
     draw: () => setDrawMode(!drawMode),
     notes: () => setNotesOpen(!notesOpen),
+    animate: () => {
+      pause();
+      openAnimDialog({ frameUrl: (n) => frameUrl(folder, clip, n), total: N, start: i, fps: ex.fps || 24 });
+    },
+    pose: () => {
+      pause();
+      openPoseDialog({ imageUrl: frameUrl(folder, clip, i), frameNumber: i + 1 });
+    },
     toggleDrawings,
     zoomIn: () => zoomTo(zoom * 1.5, ...stageCenter()),
     zoomOut: () => zoomTo(zoom / 1.5, ...stageCenter()),
@@ -1351,7 +1372,7 @@ async function showPlayer(folder, clipId, startFrame = 0) {
 
   const onKey = (e) => {
     const typing = e.target.matches('input:not([type=range]), select, textarea');
-    if ($('#extractDialog').open) return;
+    if ($('dialog[open]')) return; // con un diálogo abierto, las teclas son suyas
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !typing && e.key.toLowerCase() === 'z') {
       e.preventDefault();
       return undo();

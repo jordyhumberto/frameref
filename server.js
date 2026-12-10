@@ -4,6 +4,7 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 const { pipeline } = require('stream/promises');
+const createModelsApi = require('./models-api');
 
 const PORT = Number(process.env.PORT) || 5173;
 const HOST = '127.0.0.1';
@@ -26,6 +27,9 @@ const MIME = {
   '.mov': 'video/quicktime',
   '.mkv': 'video/x-matroska',
   '.ogv': 'video/ogg',
+  '.glb': 'model/gltf-binary',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.wasm': 'application/wasm',
 };
 const VIDEO_EXT = new Set(['.mp4', '.m4v', '.webm', '.mov', '.mkv', '.ogv']);
 
@@ -97,8 +101,11 @@ async function listClips(folder) {
   return clips.sort((a, b) => b.createdAt - a.createdAt);
 }
 
+const models = createModelsApi({ HttpError, sendJson, readJson, isSegment, exists });
+
 async function handleApi(req, res, seg, url) {
   const method = req.method;
+  if (seg[0] === 'models') return models.handle(req, res, seg.slice(1), url);
   if (seg[0] !== 'folders') throw new HttpError(404, 'Ruta no encontrada');
   const [, folder, sub, clip, sub2, frame] = seg;
 
@@ -308,6 +315,11 @@ const server = http.createServer(async (req, res) => {
       const rest = seg.slice(1);
       if (!rest.length || !rest.every(isSegment)) throw new HttpError(400, 'Ruta no válida');
       return await serveFile(req, res, path.join(LIBRARY_DIR, ...rest), url.searchParams.has('v'));
+    }
+    if (seg[0] === 'models') {
+      const rest = seg.slice(1);
+      if (!rest.length || !rest.every(isSegment)) throw new HttpError(400, 'Ruta no válida');
+      return await serveFile(req, res, path.join(models.MODELS_DIR, ...rest), url.searchParams.has('v'));
     }
     if (!seg.every(isSegment)) throw new HttpError(404, 'No encontrado');
     return await serveFile(req, res, path.join(PUBLIC_DIR, ...(seg.length ? seg : ['index.html'])), false);

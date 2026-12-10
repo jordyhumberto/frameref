@@ -2,7 +2,7 @@
   "name": "frameref",
   "version": "1.0.0",
   "private": true,
-  "description": "Biblioteca local de referencias de video para estudiar animación frame a frame",
+  "description": "Referencias de video para animación: frame a frame, huesos, poses y animación de modelos 3D",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
